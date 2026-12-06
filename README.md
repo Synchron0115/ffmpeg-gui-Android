@@ -1,5 +1,8 @@
 # FFmpeg GUI（Android）
 
+[![Release](https://img.shields.io/github/v/release/TXH0731/ffmpeg-gui-Android?label=release)](https://github.com/TXH0731/ffmpeg-gui-Android/releases)
+[![Platform](https://img.shields.io/badge/platform-Android%208.0%2B%20(arm64)-green)](#注意)
+
 手机本地 FFmpeg 图形工具。内置 **FFmpeg 9.1 静态版**（aarch64 musl，单文件、无动态依赖），
 App 自身无需 root，转码由内置二进制在应用私有目录执行。
 
@@ -8,20 +11,29 @@ App 自身无需 root，转码由内置二进制在应用私有目录执行。
 - 执行日志：`/storage/emulated/0/Download/ffmpeg-gui/Log/`
 - 调试包（帮助与反馈 → 打包）：`/storage/emulated/0/Download/ffmpeg-gui/反馈/`
 
+## 下载
+
+各版本 APK、源码包与 SHA256 校验文件见 [Releases](https://github.com/TXH0731/ffmpeg-gui-Android/releases)，
+最新版：[v2.3](https://github.com/TXH0731/ffmpeg-gui-Android/releases/tag/v2.3)。
+
 ## 版本历史
 
-| 版本 | 内容 |
-|---|---|
-| v1.0 | 初版：内置 FFmpeg + 6 项预设（转MP4/压缩/提MP3/转GIF/截图/试转）+ 完整命令 |
-| v2.0 | 系统文件选择器（SAF）、属性信息、B站合成、视频拼接、加背景音、批量处理、WebView 指令集大全 |
-| v2.1 | 深/浅色主题适配、属性信息输出 Markdown 并内置阅读器、交付目录 |
-| v2.2 | 深浅色实时响应、属性信息详细中文化、输出提示框 + 打开文件夹、命令框加高、Log/属性信息子目录 |
-| v2.3 | 修复「打开输出文件夹」在国产 ROM 上弹选择器/失败（显式 DocumentsUI 直达目录）；「帮助与反馈」面板：日志分级、调试采集（采集期间锁定“调试”级）、一键打包调试包（中文名译回英文）、文件分享（只读 ContentProvider）；属性失败诊断与退出码日志；控制台补刷去延迟 |
+完整变更见 [CHANGELOG.md](CHANGELOG.md)。
+
+| 版本 | 日期 | 内容 |
+|---|---|---|
+| [v2.3](https://github.com/TXH0731/ffmpeg-gui-Android/releases/tag/v2.3) | 2026-12-06 | 「帮助与反馈」（日志分级 / 调试采集 / 一键打包 / 文件分享）、修复打开输出文件夹、属性失败诊断、控制台补刷 |
+| [v2.2](https://github.com/TXH0731/ffmpeg-gui-Android/releases/tag/v2.2) | 2026-12-06 | 深浅色实时响应、属性信息详细中文化、输出提示 + 打开文件夹、命令框加高、Log/属性信息分类 |
+| [v2.1](https://github.com/TXH0731/ffmpeg-gui-Android/releases/tag/v2.1) | 2026-12-06 | 深浅色主题、属性信息 Markdown + 内置阅读器 |
+| [v2.0](https://github.com/TXH0731/ffmpeg-gui-Android/releases/tag/v2.0) | 2026-12-06 | 系统文件选择器、属性信息、B 站合成、拼接/配乐、批量处理、指令集大全 |
+| [v1.0](https://github.com/TXH0731/ffmpeg-gui-Android/releases/tag/v1.0) | 2026-12-06 | 初版：内置 FFmpeg + 6 项预设 + 完整命令 |
 
 ## 目录结构
 
 ```
 ffmpeg-gui/
+├── README.md / CHANGELOG.md
+├── checksums/                 # 各版本 APK 与源码包的 SHA256
 ├── settings.gradle / build.gradle / gradle.properties
 └── app/
     ├── build.gradle
@@ -63,6 +75,14 @@ gradle assembleDebug
 SHA256：`096a799c61bfab505009a0c1e97e23cadfb70adc504d20cbc30042fed4f535a7`
 
 构建方法见 `BUILD_INFO.md`（musl.cc 交叉工具链 + libx264/libmp3lame/libvorbis/zlib/mbedtls 静态链接）。
+
+## 校验
+
+每个 Release 均附带 `ffmpeg-gui-vX.Y.SHA256SUMS`（内容同时收录在仓库 `checksums/` 目录）：
+
+```sh
+sha256sum -c ffmpeg-gui-v2.3.SHA256SUMS
+```
 
 ## 注意
 
