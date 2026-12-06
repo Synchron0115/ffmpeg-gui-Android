@@ -6,6 +6,7 @@ App 自身无需 root，转码由内置二进制在应用私有目录执行。
 - 输出目录：`/storage/emulated/0/Download/ffmpeg-gui/`
 - 属性信息：`/storage/emulated/0/Download/ffmpeg-gui/属性信息/`
 - 执行日志：`/storage/emulated/0/Download/ffmpeg-gui/Log/`
+- 调试包（帮助与反馈 → 打包）：`/storage/emulated/0/Download/ffmpeg-gui/反馈/`
 
 ## 版本历史
 
@@ -15,6 +16,7 @@ App 自身无需 root，转码由内置二进制在应用私有目录执行。
 | v2.0 | 系统文件选择器（SAF）、属性信息、B站合成、视频拼接、加背景音、批量处理、WebView 指令集大全 |
 | v2.1 | 深/浅色主题适配、属性信息输出 Markdown 并内置阅读器、交付目录 |
 | v2.2 | 深浅色实时响应、属性信息详细中文化、输出提示框 + 打开文件夹、命令框加高、Log/属性信息子目录 |
+| v2.3 | 修复「打开输出文件夹」在国产 ROM 上弹选择器/失败（显式 DocumentsUI 直达目录）；「帮助与反馈」面板：日志分级、调试采集（采集期间锁定“调试”级）、一键打包调试包（中文名译回英文）、文件分享（只读 ContentProvider）；属性失败诊断与退出码日志；控制台补刷去延迟 |
 
 ## 目录结构
 
@@ -30,7 +32,8 @@ ffmpeg-gui/
         ├── java/com/dsh/ffmpegui/
         │   ├── MainActivity.java  # 主界面
         │   ├── WebActivity.java   # 指令集 WebView
-        │   └── MdActivity.java    # Markdown 阅读器（v2.1+）
+        │   ├── MdActivity.java    # Markdown 阅读器（v2.1+）
+        │   └── ShareProvider.java # 只读文件分享 Provider（v2.3+）
         └── res/                   # 布局 / 颜色 / 主题 / drawable
 ```
 

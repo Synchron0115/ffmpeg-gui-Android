@@ -4,9 +4,11 @@ import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ClipData;
+import android.content.ComponentName;
 import android.content.ContentResolver;
 import android.content.DialogInterface;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.database.Cursor;
@@ -41,6 +43,8 @@ import java.util.Arrays;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 
 public class MainActivity extends Activity {
 
@@ -73,12 +77,30 @@ public class MainActivity extends Activity {
     /** static：深浅色切换会重建 Activity，日志需保留 */
     private static final StringBuilder logBuf = new StringBuilder();
     private long lastLogUpdate = 0;
+    /** UI 节流：一次 UI 刷新已排队，避免高频日志堆爆主线程 */
+    private boolean logFlushScheduled = false;
 
     /** static：重建后恢复用户已选路径 */
     private static String sSelectedPath = null;
     private static String sSelectedFolder = null;
 
     private java.io.OutputStreamWriter logWriter = null;
+
+    /* ---------- 日志分级 / 调试采集 ---------- */
+    private static final int LOG_OFF = 0;
+    private static final int LOG_ERROR = 1;
+    private static final int LOG_WARN = 2;
+    private static final int LOG_INFO = 3;
+    private static final int LOG_DEBUG = 4;
+    private static final String[] LOG_LEVEL_NAMES = {"关闭", "错误", "警告", "信息", "调试"};
+    private int logLevel = LOG_INFO;
+    private SharedPreferences prefs = null;
+    /** 采集状态用 static：深浅色重建 Activity 时继续采集 */
+    private static boolean sCapturing = false;
+    private static String sCaptureId = null;
+    private static final StringBuilder sCaptureBuf = new StringBuilder();
+    /** 采集前用户选的日志级别，采集结束后恢复（-1 表示无） */
+    private static int sPrevLogLevel = -1;
 
     private File ffmpegBin;
     private boolean ready = false;
@@ -168,89 +190,109 @@ public class MainActivity extends Activity {
         btnClear = (Button) findViewById(R.id.btnClear);
         etExtra = (EditText) findViewById(R.id.etExtra);
         etFullCmd = (EditText) findViewById(R.id.etFullCmd);
+        prefs = getSharedPreferences("ffmpeg-gui", MODE_PRIVATE);
+        logLevel = prefs.getInt("log_level", LOG_INFO);
+        if (sCapturing) {
+            // 采集中：临时锁定为调试级（不写回用户设置）
+            logLevel = LOG_DEBUG;
+        }
 
 
         btnPick.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                trace("点击 选择文件");
                 startPickFile(ACT_NONE);
             }
         });
         btnPickFolder.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                trace("点击 选择文件夹");
                 startPickTree();
             }
         });
         btnInfo.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                trace("点击 属性信息");
                 doInfo();
             }
         });
         btnAudio.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                trace("点击 提取音频");
                 doSingle("audio");
             }
         });
         btnCompress.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                trace("点击 压缩视频");
                 doSingle("compress");
             }
         });
         btnGif.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                trace("点击 转GIF");
                 doSingle("gif");
             }
         });
         btnSnap.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                trace("点击 截图");
                 doSingle("snap");
             }
         });
         btnTest10.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                trace("点击 试转10秒");
                 doSingle("test10");
             }
         });
         btnBili.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                trace("点击 B站合成");
                 doBiliStart();
             }
         });
         btnConcat.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                trace("点击 视频拼接");
                 startPickMulti();
             }
         });
         btnMusic.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                trace("点击 加背景音");
                 doMusicStart();
             }
         });
         btnBatchMp3.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                trace("点击 批量转MP3");
                 doBatch("mp3");
             }
         });
         btnBatchCompress.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                trace("点击 批量压缩");
                 doBatch("compress");
             }
         });
         btnRun.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                trace("点击 执行");
                 runFullCommand(etFullCmd.getText().toString());
             }
         });
@@ -267,11 +309,7 @@ public class MainActivity extends Activity {
         btnClear.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                synchronized (logBuf) {
-                    logBuf.setLength(0);
-                }
-                tvLog.setText("");
-                setStatus("日志已清空");
+                showLogMenu();
             }
         });
         btnHelp.setOnClickListener(new View.OnClickListener() {
@@ -283,6 +321,7 @@ public class MainActivity extends Activity {
         btnOpenFolder.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                trace("点击 打开输出文件夹");
                 openOutputFolder();
             }
         });
@@ -448,6 +487,7 @@ public class MainActivity extends Activity {
             selectedFolder = dir;
             sSelectedFolder = dir;
             tvInput.setText("文件夹：" + dir);
+            appendLog("[信息] 已选择文件夹：" + dir);
             setStatus("已选择文件夹：" + dir + "（点批量按钮开始）");
         } else if (requestCode == REQ_MULTI) {
             List<String> paths = new ArrayList<String>();
@@ -494,6 +534,7 @@ public class MainActivity extends Activity {
             selectedPath = path;
             sSelectedPath = path;
             tvInput.setText(path);
+            appendLog("[信息] 已选择文件：" + path);
             setStatus("已选择：" + path);
         }
     }
@@ -615,6 +656,7 @@ public class MainActivity extends Activity {
             @Override
             public void run() {
                 final StringBuilder out = new StringBuilder();
+                int exitCode = -1;
                 try {
                     List<String> cmd = newCmd();
                     cmd.addAll(Arrays.asList("-i", selectedPath));
@@ -628,9 +670,16 @@ public class MainActivity extends Activity {
                         out.append(line).append('\n');
                         appendLog(line);
                     }
-                    p.waitFor();
+                    exitCode = p.waitFor();
                 } catch (Exception e) {
                     out.append("执行异常: ").append(e).append('\n');
+                }
+                final boolean hasStream = out.indexOf("Stream #") >= 0;
+                if (exitCode != 0 || !hasStream) {
+                    logError("属性信息：ffmpeg 退出码=" + exitCode
+                            + (hasStream ? "" : "，未解析到音视频流（可能不是有效的媒体文件）"));
+                } else {
+                    appendLog("[信息] 属性信息：ffmpeg 退出码=0，已解析到音视频流");
                 }
                 String md = buildInfoMd(in, out.toString());
                 File dir = new File(INFO_DIR);
@@ -654,10 +703,15 @@ public class MainActivity extends Activity {
                     @Override
                     public void run() {
                         if (mdFile.exists()) {
-                            setStatus("属性信息已生成：" + mdFile.getAbsolutePath());
-                            showInfoDialog(in.getName(), mdFile);
+                            if (hasStream) {
+                                setStatus("属性信息已生成：" + mdFile.getAbsolutePath());
+                            } else {
+                                setStatus("属性信息：未解析到音视频流（该文件可能不是媒体文件）");
+                            }
+                            showInfoDialog(in.getName(), mdFile, hasStream);
                         } else {
                             setStatus("属性信息生成失败，见日志");
+                            logError("属性信息生成失败：md 未写入");
                         }
                     }
                 });
@@ -666,13 +720,15 @@ public class MainActivity extends Activity {
     }
 
     /** 属性信息生成后的提示：完整路径 + 查看/打开文件夹 */
-    private void showInfoDialog(String name, final File mdFile) {
+    private void showInfoDialog(String name, final File mdFile, boolean ok) {
         if (isFinishing()) {
             return;
         }
         new AlertDialog.Builder(this)
-                .setTitle("属性信息已生成")
-                .setMessage("文件：" + name + "\n\n已输出至：\n\n" + mdFile.getAbsolutePath())
+                .setTitle(ok ? "属性信息已生成" : "属性信息已生成（未解析到音视频流）")
+                .setMessage("文件：" + name + "\n\n已输出至：\n\n" + mdFile.getAbsolutePath()
+                        + (ok ? "" : "\n\n注意：该文件未解析到音视频流，"
+                        + "可能不是有效的媒体文件。"))
                 .setPositiveButton("查看", new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface d, int w) {
@@ -683,10 +739,10 @@ public class MainActivity extends Activity {
                         startActivity(i);
                     }
                 })
-                .setNeutralButton("打开文件夹", new DialogInterface.OnClickListener() {
+                .setNeutralButton("分享文件", new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface d, int w) {
-                        openOutputFolder();
+                        shareFile(mdFile);
                     }
                 })
                 .setNegativeButton("关闭", null)
@@ -1285,7 +1341,13 @@ public class MainActivity extends Activity {
             while ((line = r.readLine()) != null) {
                 appendLog(line);
             }
-            return p.waitFor();
+            int code = p.waitFor();
+            if (code == 0) {
+                logDebug("命令退出码=0");
+            } else {
+                logError("命令退出码=" + code);
+            }
+            return code;
         } catch (Exception e) {
             appendLog("异常: " + e);
             return -1;
@@ -1330,10 +1392,10 @@ public class MainActivity extends Activity {
         new AlertDialog.Builder(this)
                 .setTitle("已输出")
                 .setMessage(msg)
-                .setPositiveButton("打开文件夹", new DialogInterface.OnClickListener() {
+                .setPositiveButton("分享文件", new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface d, int w) {
-                        openOutputFolder();
+                        shareFile(out);
                     }
                 })
                 .setNeutralButton("复制路径", new DialogInterface.OnClickListener() {
@@ -1364,31 +1426,607 @@ public class MainActivity extends Activity {
                 .show();
     }
 
-    /** 打开输出文件夹（三级回退） */
+    /**
+     * 打开输出文件夹。
+     * 真机验证：国产 ROM（HyperOS）会把隐式 VIEW+目录 MIME 改写成选择器，
+     * 必须显式指定系统「文件」(DocumentsUI) 组件才能直达目录。
+     * 顺序：显式组件 → 显式包名 → 显式组件(存储根) → 隐式 → 传统 resource/folder
+     *       → 系统选择器 → 剪贴板兜底。
+     */
     private void openOutputFolder() {
-        File dir = new File(OUT_DIR);
+        openFolder(new File(OUT_DIR));
+    }
+
+    /** 把文件分享给其他应用（只读 content://，由 ShareProvider 提供） */
+    private void shareFile(File f) {
+        if (f == null || !f.exists()) {
+            toast("文件不存在");
+            return;
+        }
+        try {
+            Intent i = new Intent(Intent.ACTION_SEND);
+            i.setType(ShareProvider.mimeOf(f.getName()));
+            i.putExtra(Intent.EXTRA_STREAM, shareUri(f));
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(Intent.createChooser(i, "分享 " + f.getName()));
+        } catch (Exception e) {
+            toast("分享失败：" + e.getMessage());
+        }
+    }
+
+    private Uri shareUri(File f) {
+        try {
+            String base = new File(OUT_DIR).getCanonicalPath();
+            String path = f.getCanonicalPath();
+            String rel = path.startsWith(base + File.separator)
+                    ? path.substring(base.length() + 1) : f.getName();
+            return Uri.parse("content://" + ShareProvider.AUTHORITY + "/" + Uri.encode(rel, "/"));
+        } catch (Exception e) {
+            return Uri.fromFile(f);
+        }
+    }
+
+    /** 打开指定文件夹（多级回退，兼容国产 ROM 改写隐式 Intent） */
+    private void openFolder(File dir) {
         if (!dir.exists()) {
             dir.mkdirs();
         }
-        try {
-            Uri uri = Uri.parse("content://com.android.externalstorage.documents/document/primary%3ADownload%2Fffmpeg-gui");
+        String abs = dir.getAbsolutePath();
+        Uri folderUri = DocumentsContract.buildDocumentUri(
+                "com.android.externalstorage.documents", "primary:Download/" + relUnderDownload(dir));
+        Uri rootUri = Uri.parse(
+                "content://com.android.externalstorage.documents/root/primary");
+        logOpenAttempt("==== 打开输出文件夹: " + abs + " ====");
+
+        // 1) 显式调用系统「文件」组件，直达目标目录
+        String[][] comps = {
+                {"com.google.android.documentsui", "com.android.documentsui.files.FilesActivity"},
+                {"com.google.android.documentsui", "com.android.documentsui.DocumentsActivity"},
+                {"com.android.documentsui", "com.android.documentsui.files.FilesActivity"},
+                {"com.android.documentsui", "com.android.documentsui.DocumentsActivity"},
+        };
+        for (String[] c : comps) {
             Intent i = new Intent(Intent.ACTION_VIEW);
-            i.setDataAndType(uri, "vnd.android.document/directory");
-            startActivity(i);
-            return;
-        } catch (RuntimeException e) {
-            appendLog("打开文件夹(1)失败: " + e.getMessage());
+            i.setDataAndType(folderUri, "vnd.android.document/directory");
+            i.putExtra("android.provider.extra.INITIAL_URI", folderUri);
+            i.setComponent(new ComponentName(c[0], c[1]));
+            if (startFolderIntent(i, "组件 " + c[0] + "/" + c[1])) {
+                return;
+            }
         }
-        try {
+
+        // 2) 只限定包名（组件名随 ROM 变化时兜底）
+        for (String pkg : new String[]{"com.google.android.documentsui", "com.android.documentsui"}) {
             Intent i = new Intent(Intent.ACTION_VIEW);
-            i.setDataAndType(Uri.fromFile(dir), "resource/folder");
-            startActivity(i);
-            return;
-        } catch (RuntimeException e) {
-            appendLog("打开文件夹(2)失败: " + e.getMessage());
+            i.setDataAndType(folderUri, "vnd.android.document/directory");
+            i.putExtra("android.provider.extra.INITIAL_URI", folderUri);
+            i.setPackage(pkg);
+            if (startFolderIntent(i, "包名 " + pkg)) {
+                return;
+            }
         }
-        copyToClipboard(OUT_DIR);
-        toast("已复制输出目录：" + OUT_DIR);
+
+        // 3) 打开内部存储根（旧版 DocumentsUI 不支持直接定位目录时）
+        for (String pkg : new String[]{"com.google.android.documentsui", "com.android.documentsui"}) {
+            Intent i = new Intent(Intent.ACTION_VIEW);
+            i.setDataAndType(rootUri, "vnd.android.document/root");
+            i.putExtra("android.provider.extra.INITIAL_URI", rootUri);
+            i.setPackage(pkg);
+            if (startFolderIntent(i, "存储根 " + pkg)) {
+                return;
+            }
+        }
+
+        // 4) 隐式目录 URI（部分 ROM 能直接落到「文件」）
+        Intent implicit = new Intent(Intent.ACTION_VIEW);
+        implicit.setDataAndType(folderUri, "vnd.android.document/directory");
+        if (startFolderIntent(implicit, "隐式目录")) {
+            return;
+        }
+
+        // 5) 传统资源目录协议（MT/NP 等文件管理器）
+        Intent legacy = new Intent(Intent.ACTION_VIEW);
+        legacy.setDataAndType(Uri.fromFile(dir), "resource/folder");
+        legacy.putExtra("org.openintents.extra.ABSOLUTE_PATH", abs);
+        legacy.putExtra("explorer_path", abs);
+        if (startFolderIntent(legacy, "resource/folder")) {
+            return;
+        }
+
+        // 6) 系统文件夹选择器（一定能打开，由用户定位）
+        try {
+            Intent tree = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+            tree.putExtra("android.provider.extra.INITIAL_URI", folderUri);
+            tree.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
+            startActivity(tree);
+            logOpenAttempt("系统选择器: 已打开");
+            toast("已打开系统文件选择器，请进入 Download/ffmpeg-gui");
+            return;
+        } catch (Exception e) {
+            logOpenAttempt("系统选择器失败: " + e);
+        }
+
+        // 7) 兜底：复制路径
+        copyToClipboard(abs);
+        toast("无法打开文件管理器，已复制路径：" + abs);
+    }
+
+    /** 尝试启动一个打开文件夹的 Intent，失败时记下原因 */
+    private boolean startFolderIntent(Intent i, String tag) {
+        try {
+            if (getPackageManager().resolveActivity(i, 0) == null) {
+                logOpenAttempt(tag + ": 无匹配");
+                return false;
+            }
+            startActivity(i);
+            logOpenAttempt(tag + ": 已启动");
+            return true;
+        } catch (Exception e) {
+            logOpenAttempt(tag + ": 失败 " + e.getClass().getSimpleName() + " " + e.getMessage());
+            return false;
+        }
+    }
+
+    /** 记录打开文件夹的尝试过程（写入 Log/打开文件夹.log，便于出问题排查） */
+    private void logOpenAttempt(String s) {
+        String line = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date())
+                + "  " + s;
+        try {
+            File d = new File(LOG_DIR);
+            if (!d.exists()) {
+                d.mkdirs();
+            }
+            FileOutputStream fo = new FileOutputStream(new File(d, "打开文件夹.log"), true);
+            fo.write((line + "\n").getBytes("UTF-8"));
+            fo.close();
+        } catch (Exception ignored) {
+        }
+        appendLog(s);
+    }
+
+    /** 输出目录相对 Download 的路径，用于构造 content:// 文档 URI */
+    private String relUnderDownload(File dir) {
+        String abs = dir.getAbsolutePath();
+        for (String base : new String[]{"/storage/emulated/0/Download/", "/sdcard/Download/"}) {
+            if (abs.startsWith(base)) {
+                return abs.substring(base.length());
+            }
+        }
+        return "ffmpeg-gui";
+    }
+
+    /* ---------- 日志功能：分级 / 采集 / 打包 ---------- */
+
+    private void showLogMenu() {
+        String[] items = {
+                sCapturing ? "日志分级（采集中锁定：调试）"
+                        : "日志分级（当前：" + LOG_LEVEL_NAMES[logLevel] + "）",
+                sCapturing ? "结束采集调试信息" : "采集调试信息（开始记录操作）",
+                "打包调试信息与问题",
+                "清空控制台日志"
+        };
+        new AlertDialog.Builder(this)
+                .setTitle("帮助与反馈")
+                .setItems(items, new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int which) {
+                        if (which == 0) {
+                            showLevelPicker();
+                        } else if (which == 1) {
+                            if (sCapturing) {
+                                stopCapture();
+                            } else {
+                                startCapture();
+                            }
+                        } else if (which == 2) {
+                            showPackageDialog();
+                        } else {
+                            clearConsole();
+                        }
+                    }
+                })
+                .setNegativeButton("关闭", null)
+                .show();
+    }
+
+    private void showLevelPicker() {
+        if (sCapturing) {
+            toast("采集期间日志级别锁定为「调试」，结束采集后自动恢复");
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("日志分级")
+                .setSingleChoiceItems(LOG_LEVEL_NAMES, logLevel, new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int which) {
+                        setLogLevel(which);
+                        d.dismiss();
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void setLogLevel(int level) {
+        if (sCapturing) {
+            toast("采集期间日志级别锁定为「调试」，不能修改");
+            return;
+        }
+        logLevel = level;
+        if (prefs != null) {
+            prefs.edit().putInt("log_level", level).apply();
+        }
+        appendLog("日志分级已设为：" + LOG_LEVEL_NAMES[level]);
+        toast("日志分级：" + LOG_LEVEL_NAMES[level]);
+    }
+
+    private void clearConsole() {
+        synchronized (logBuf) {
+            logBuf.setLength(0);
+        }
+        tvLog.setText("");
+        setStatus("控制台日志已清空");
+        toast("控制台日志已清空");
+    }
+
+    private void startCapture() {
+        sCapturing = true;
+        sPrevLogLevel = logLevel;
+        logLevel = LOG_DEBUG; // 采集期间临时锁定为调试级
+        sCaptureId = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
+        synchronized (sCaptureBuf) {
+            sCaptureBuf.setLength(0);
+        }
+        appendLog("========== 调试采集开始（" + sCaptureId + "）==========");
+        appendLog("请按以下步骤操作软件，复现遇到的问题：");
+        appendLog("  1. 选择要处理的文件，或点「选择文件夹」");
+        appendLog("  2. 点会出问题的按钮（如：属性信息 / 执行 / 打开输出文件夹）");
+        appendLog("  3. 可重复操作几次，观察界面和日志变化");
+        appendLog("复现完成后，点底部「帮助与反馈」→「结束采集调试信息」");
+        appendLog("（采集期间日志级别已临时锁定为「调试」，结束采集后恢复为「"
+                + LOG_LEVEL_NAMES[sPrevLogLevel < 0 ? LOG_INFO : sPrevLogLevel] + "」）");
+        appendLog("========== 采集进行中 ==========");
+        setStatus("调试采集中：请操作软件复现问题");
+        toast("调试采集已开始，请按控制台提示操作");
+    }
+
+    private void stopCapture() {
+        String restored = sPrevLogLevel >= 0 ? LOG_LEVEL_NAMES[sPrevLogLevel] : LOG_LEVEL_NAMES[logLevel];
+        // 结束行先写（此时仍在采集、且仍是调试级，能进采集文件）
+        appendLog("========== 调试采集结束 ==========");
+        appendLog("日志级别已恢复为「" + restored + "」");
+        sCapturing = false;
+        if (sPrevLogLevel >= 0) {
+            logLevel = sPrevLogLevel;
+            sPrevLogLevel = -1;
+        }
+        File f = saveCapture();
+        if (f != null) {
+            appendLog("采集内容已保存：" + f.getAbsolutePath());
+            appendLog("可点「帮助与反馈」→「打包调试信息与问题」打包反馈");
+        }
+        setStatus("采集已结束（日志级别：" + LOG_LEVEL_NAMES[logLevel] + "）");
+        toast(f != null ? "采集已结束，已保存到 " + f.getAbsolutePath() : "采集已结束");
+    }
+
+    private File saveCapture() {
+        try {
+            File d = new File(LOG_DIR);
+            if (!d.exists()) {
+                d.mkdirs();
+            }
+            String id = sCaptureId != null ? sCaptureId
+                    : new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
+            File f = new File(d, "采集_" + id + ".log");
+            String text;
+            synchronized (sCaptureBuf) {
+                text = sCaptureBuf.toString();
+            }
+            if (text.length() == 0) {
+                text = "（本次采集没有记录到内容）\n";
+            }
+            FileOutputStream fo = new FileOutputStream(f);
+            fo.write(text.getBytes("UTF-8"));
+            fo.close();
+            return f;
+        } catch (Exception e) {
+            appendLog("[错误] 保存采集日志失败: " + e);
+            return null;
+        }
+    }
+
+    private void showPackageDialog() {
+        final EditText et = new EditText(this);
+        et.setHint("请简单描述遇到的问题（可选）\n例如：点属性信息没反应；打开输出文件夹弹选择器");
+        et.setMinLines(3);
+        et.setMaxLines(6);
+        new AlertDialog.Builder(this)
+                .setTitle("打包调试信息与问题")
+                .setMessage("将打包：控制台日志、执行日志、属性信息、采集日志、设备信息（文件名转成英文）")
+                .setView(et)
+                .setPositiveButton("打包", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int w) {
+                        doPackage(et.getText().toString().trim());
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void doPackage(final String issue) {
+        toast("正在打包调试信息…");
+        setStatus("正在打包调试信息…");
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    final File zip = buildDebugZip(issue);
+                    ui.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            setStatus("调试信息已打包");
+                            new AlertDialog.Builder(MainActivity.this)
+                                    .setTitle("打包完成")
+                                    .setMessage("已保存至：\n" + zip.getAbsolutePath()
+                                            + "\n\n请把这个 zip 发给开发者。")
+                                    .setPositiveButton("分享调试包", new DialogInterface.OnClickListener() {
+                                        @Override
+                                        public void onClick(DialogInterface d, int w) {
+                                            shareFile(zip);
+                                        }
+                                    })
+                                    .setNeutralButton("复制路径", new DialogInterface.OnClickListener() {
+                                        @Override
+                                        public void onClick(DialogInterface d, int w) {
+                                            copyToClipboard(zip.getAbsolutePath());
+                                            toast("路径已复制");
+                                        }
+                                    })
+                                    .setNegativeButton("确定", null)
+                                    .show();
+                        }
+                    });
+                } catch (final Exception e) {
+                    ui.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            setStatus("打包失败");
+                            toast("打包失败：" + e.getMessage());
+                        }
+                    });
+                }
+            }
+        }).start();
+    }
+
+    /** 生成调试包 zip：中文文件名/路径统一译成英文 */
+    private File buildDebugZip(String issue) throws Exception {
+        File dir = new File(OUT_DIR + "/反馈");
+        if (!dir.exists()) {
+            dir.mkdirs();
+        }
+        String ts = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
+        File zip = new File(dir, "debug_" + ts + ".zip");
+        ZipOutputStream zos = new ZipOutputStream(new FileOutputStream(zip));
+        try {
+            StringBuilder readme = new StringBuilder();
+            readme.append("FFmpeg GUI debug package\n");
+            readme.append("generated: ").append(ts).append('\n');
+            readme.append("app: ").append(appVersion()).append('\n');
+            readme.append("device: ").append(android.os.Build.MANUFACTURER).append(' ')
+                    .append(android.os.Build.MODEL).append(", Android ")
+                    .append(android.os.Build.VERSION.RELEASE)
+                    .append(" (SDK ").append(android.os.Build.VERSION.SDK_INT).append(")\n");
+            readme.append("log level: ").append(LOG_LEVEL_NAMES[logLevel]).append('\n');
+            readme.append("issue: ")
+                    .append(issue == null || issue.length() == 0 ? "(none)" : issue)
+                    .append("\n\nfiles:\n");
+            readme.append("  console.log      - console log (Chinese file names translated)\n");
+            readme.append("  capture.log      - last debug capture record\n");
+            readme.append("  open-folder.log  - open output folder attempts\n");
+            readme.append("  runlogs/         - execution logs (max 5)\n");
+            readme.append("  info/            - attribute reports (max 5)\n");
+            readme.append("  device.txt       - environment and issue description\n");
+            putEntry(zos, "README.txt", readme.toString());
+
+            StringBuilder dev = new StringBuilder();
+            dev.append("app version: ").append(appVersion()).append('\n');
+            dev.append("package: ").append(getPackageName()).append('\n');
+            dev.append("android: ").append(android.os.Build.VERSION.RELEASE)
+                    .append(" (SDK ").append(android.os.Build.VERSION.SDK_INT).append(")\n");
+            dev.append("model: ").append(android.os.Build.MANUFACTURER).append(' ')
+                    .append(android.os.Build.MODEL).append('\n');
+            dev.append("log level: ").append(logLevel).append(" (")
+                    .append(LOG_LEVEL_NAMES[logLevel]).append(")\n");
+            dev.append("capture: ").append(sCapturing ? "capturing" : "idle").append('\n');
+            dev.append("capture id: ").append(sCaptureId == null ? "-" : sCaptureId).append('\n');
+            dev.append("time: ").append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
+                    .format(new Date())).append('\n');
+            dev.append("issue: ").append(issue == null ? "" : issue).append('\n');
+            putEntry(zos, "device.txt", dev.toString());
+
+            String console;
+            synchronized (logBuf) {
+                console = logBuf.toString();
+            }
+            putEntry(zos, "console.log", translateLog(console));
+
+            File cap = new File(LOG_DIR, "采集_" + (sCaptureId == null ? "" : sCaptureId) + ".log");
+            if (cap.exists()) {
+                putEntry(zos, "capture.log", translateLog(readText(cap, 300000)));
+            } else if (sCapturing) {
+                String live;
+                synchronized (sCaptureBuf) {
+                    live = sCaptureBuf.toString();
+                }
+                putEntry(zos, "capture.log", translateLog(live));
+            } else {
+                putEntry(zos, "capture.log",
+                        "(no capture record; use Log -> start capture first)\n");
+            }
+
+            File of = new File(LOG_DIR, "打开文件夹.log");
+            if (of.exists()) {
+                putEntry(zos, "open-folder.log", translateLog(readText(of, 300000)));
+            }
+
+            putEntry(zos, "runlogs/README.txt", "latest run logs (max 5, each <=200KB)\n");
+            File[] logs = new File(LOG_DIR).listFiles();
+            if (logs != null) {
+                Arrays.sort(logs, new java.util.Comparator<File>() {
+                    @Override
+                    public int compare(File a, File b) {
+                        return Long.compare(b.lastModified(), a.lastModified());
+                    }
+                });
+                int n = 0;
+                for (File f : logs) {
+                    if (n >= 5) {
+                        break;
+                    }
+                    String name = f.getName();
+                    if (!f.isFile()) {
+                        continue;
+                    }
+                    if (name.startsWith("采集_") || name.equals("打开文件夹.log")) {
+                        continue;
+                    }
+                    if (!name.endsWith(".log")) {
+                        continue;
+                    }
+                    putEntry(zos, "runlogs/" + translateName(name),
+                            translateLog(readText(f, 200000)));
+                    n++;
+                }
+            }
+
+            putEntry(zos, "info/README.txt", "attribute reports (max 5)\n");
+            File[] infos = new File(INFO_DIR).listFiles();
+            if (infos != null) {
+                Arrays.sort(infos, new java.util.Comparator<File>() {
+                    @Override
+                    public int compare(File a, File b) {
+                        return Long.compare(b.lastModified(), a.lastModified());
+                    }
+                });
+                int n = 0;
+                for (File f : infos) {
+                    if (n >= 5) {
+                        break;
+                    }
+                    if (!f.isFile()) {
+                        continue;
+                    }
+                    putEntry(zos, "info/" + translateName(f.getName()),
+                            translateLog(readText(f, 100000)));
+                    n++;
+                }
+            }
+        } finally {
+            try {
+                zos.close();
+            } catch (Exception ignored) {
+            }
+        }
+        return zip;
+    }
+
+    private void putEntry(ZipOutputStream zos, String name, String text) throws Exception {
+        zos.putNextEntry(new ZipEntry(name));
+        zos.write(text.getBytes("UTF-8"));
+        zos.closeEntry();
+    }
+
+    private String appVersion() {
+        try {
+            android.content.pm.PackageInfo p = getPackageManager()
+                    .getPackageInfo(getPackageName(), 0);
+            return (p.versionName == null ? "?" : p.versionName) + " (" + p.versionCode + ")";
+        } catch (Exception e) {
+            return "?";
+        }
+    }
+
+    private String readText(File f, int limit) {
+        try {
+            java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+            FileInputStream fis = new FileInputStream(f);
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = fis.read(buf)) > 0 && bos.size() < limit) {
+                bos.write(buf, 0, n);
+            }
+            fis.close();
+            return new String(bos.toByteArray(), "UTF-8");
+        } catch (Exception e) {
+            return "(read failed: " + e + ")\n";
+        }
+    }
+
+    /** 打包用：中文文件名译回英文（其余非 ASCII 字符转 _） */
+    private String translateName(String name) {
+        if (name == null) {
+            return "unknown";
+        }
+        String s = name;
+        s = s.replace("属性信息", "info");
+        s = s.replace("属性_", "info_");
+        s = s.replace("打开文件夹.log", "open-folder.log");
+        s = s.replace("采集_", "capture_");
+        s = s.replace("反馈", "feedback");
+        s = s.replace("批量", "batch_");
+        s = s.replace("执行日志", "run-log");
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c < 128) {
+                out.append(c);
+            } else {
+                out.append('_');
+            }
+        }
+        String r = out.toString().replaceAll("_+", "_");
+        if (r.endsWith("_")) {
+            r = r.substring(0, r.length() - 1);
+        }
+        return r.length() == 0 ? "unknown" : r;
+    }
+
+    /** 打包用：只把日志里的中文**文件名/路径**和等级标签译回英文，正文保持原样 */
+    private String translateLog(String text) {
+        if (text == null) {
+            return "";
+        }
+        String s = text;
+        s = s.replace("/属性信息/", "/info/");
+        s = s.replace("/属性_", "/info_");
+        s = s.replace("/打开文件夹.log", "/open-folder.log");
+        s = s.replace("/采集_", "/capture_");
+        s = s.replace("/反馈/", "/feedback/");
+        s = s.replace("[错误]", "[ERROR]");
+        s = s.replace("[警告]", "[WARN]");
+        s = s.replace("[调试]", "[DEBUG]");
+        return s;
+    }
+
+    /** 记录用户操作（只在调试级显示，采集时始终记录） */
+    private void trace(String action) {
+        appendLog("[调试] 操作：" + action);
+    }
+
+    private void logDebug(String s) {
+        appendLog("[调试] " + s);
+    }
+
+    private void logWarn(String s) {
+        appendLog("[警告] " + s);
+    }
+
+    private void logError(String s) {
+        appendLog("[错误] " + s);
     }
 
     private void copyToClipboard(String text) {
@@ -1401,7 +2039,42 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) { }
     }
 
+    /** 行级别：以 [错误]/[警告]/[调试] 开头分别为 1/2/4，其余按信息级 3 */
+    private static int lineLevel(String line) {
+        if (line == null) {
+            return LOG_INFO;
+        }
+        if (line.startsWith("[错误]")) {
+            return LOG_ERROR;
+        }
+        if (line.startsWith("[警告]")) {
+            return LOG_WARN;
+        }
+        if (line.startsWith("[调试]")) {
+            return LOG_DEBUG;
+        }
+        return LOG_INFO;
+    }
+
+    /** 采集缓冲：无论控制台当前分级都完整记录 */
+    private static void captureLine(String line) {
+        if (!sCapturing) {
+            return;
+        }
+        synchronized (sCaptureBuf) {
+            sCaptureBuf.append(new SimpleDateFormat("HH:mm:ss", Locale.US).format(new Date()))
+                    .append(' ').append(line).append('\n');
+            if (sCaptureBuf.length() > 300000) {
+                sCaptureBuf.delete(0, sCaptureBuf.length() - 300000);
+            }
+        }
+    }
+
     private void appendLog(String line) {
+        captureLine(line);
+        if (logLevel <= LOG_OFF || lineLevel(line) > logLevel) {
+            return;
+        }
         synchronized (logBuf) {
             logBuf.append(line).append('\n');
             if (logWriter != null) {
@@ -1413,24 +2086,49 @@ public class MainActivity extends Activity {
                 logBuf.delete(0, logBuf.length() - 30000);
             }
             long now = System.currentTimeMillis();
-            if (now - lastLogUpdate < 120) {
-                return;
+            if (now - lastLogUpdate >= 120) {
+                // 间隔够久：立即刷新
+                lastLogUpdate = now;
+                postConsoleText();
+            } else if (!logFlushScheduled) {
+                // 连续写入被节流时，安排一次延迟补刷，
+                // 保证最后几行（例如采集指引）一定能很快显示出来，而不是等下一次日志才出现
+                logFlushScheduled = true;
+                ui.postDelayed(new Runnable() {
+                    @Override
+                    public void run() {
+                        logFlushScheduled = false;
+                        lastLogUpdate = System.currentTimeMillis();
+                        postConsoleText();
+                    }
+                }, 130);
             }
-            lastLogUpdate = now;
-            final String text = logBuf.toString();
-            ui.post(new Runnable() {
-                @Override
-                public void run() {
-                    tvLog.setText(text);
-                    svLog.post(new Runnable() {
-                        @Override
-                        public void run() {
+        }
+    }
+
+    /** 把当前控制台缓冲显示到界面（节流与补刷共用） */
+    private void postConsoleText() {
+        final String text;
+        synchronized (logBuf) {
+            text = logBuf.toString();
+        }
+        ui.post(new Runnable() {
+            @Override
+            public void run() {
+                if (tvLog == null || svLog == null) {
+                    return;
+                }
+                tvLog.setText(text);
+                svLog.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (svLog != null) {
                             svLog.fullScroll(View.FOCUS_DOWN);
                         }
-                    });
-                }
-            });
-        }
+                    }
+                });
+            }
+        });
     }
 
     private void setStatus(String s) {

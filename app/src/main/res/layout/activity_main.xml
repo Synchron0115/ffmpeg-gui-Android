@@ -324,7 +324,7 @@
             android:layout_marginStart="6dp"
             android:background="@drawable/bg_btn"
             android:backgroundTint="#BDBDBD"
-            android:text="清空日志"
+            android:text="帮助与反馈"
             android:textColor="#000000"
             android:textSize="12sp" />
     </LinearLayout>
