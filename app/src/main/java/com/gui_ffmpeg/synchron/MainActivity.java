@@ -1855,37 +1855,41 @@ public class MainActivity extends Activity {
         return b.toString();
     }
 
-    /** 直接反馈：确认收件人/附件后，选择邮件发送方式（邮箱应用对 Intent 的支持不同） */
-    private void sendFeedbackEmail(final File zip, final String issue) {
-        String subject = "[FFmpeg GUI v" + appVersion() + "] 问题反馈 · " + android.os.Build.MODEL;
-        String summary = "收件人：" + FEEDBACK_EMAIL
-                + "\n主题：" + subject
-                + (zip != null ? "\n附件：" + zip.getName() : "");
-        new AlertDialog.Builder(this)
-                .setTitle("直接反馈")
-                .setMessage(summary + "\n\n推荐「带附件发送」：收件人、主题、正文与调试包一次性填好；\n"
-                        + "若邮件应用没有带出附件，可改用「仅填收件人」再手动添加（zip 路径已复制）。")
-                .setPositiveButton("带附件发送", new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface d, int w) {
-                        sendFeedbackWithAttachment(zip, issue);
-                    }
-                })
-                .setNeutralButton("仅填收件人", new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface d, int w) {
-                        sendFeedbackMailto(zip, issue);
-                    }
-                })
-                .setNegativeButton("取消", null)
-                .show();
-    }
-
-    /** 方式一：带附件 + 收件人（用邮件专用的 message/rfc822 Intent，标准邮箱应用会同时填好收件人与附件） */
-    private void sendFeedbackWithAttachment(File zip, String issue) {
+    /** 直接反馈：一封邮件同时带好收件人、主题、正文模板与调试包附件 */
+    private void sendFeedbackEmail(File zip, String issue) {
         String subject = "[FFmpeg GUI v" + appVersion() + "] 问题反馈 · " + android.os.Build.MODEL;
         String body = buildFeedbackBody(issue, zip == null ? null : zip.getName());
         Uri stream = (zip != null && zip.exists()) ? shareUri(zip) : null;
+        String mailPkg = findMailPackage();
+
+        // 首选：mailto 通道（收件人、主题、正文由 URI 填入），同时附上 zip 与 ClipData
+        Uri streamUri = stream;
+        if (streamUri != null) {
+            try {
+                String uri = "mailto:" + FEEDBACK_EMAIL
+                        + "?subject=" + Uri.encode(subject)
+                        + "&body=" + Uri.encode(body);
+                Intent mailto = new Intent(Intent.ACTION_SENDTO, Uri.parse(uri));
+                mailto.putExtra(Intent.EXTRA_SUBJECT, subject);
+                mailto.putExtra(Intent.EXTRA_TEXT, body);
+                mailto.putExtra(Intent.EXTRA_STREAM, streamUri);
+                mailto.setClipData(ClipData.newRawUri("", streamUri));
+                mailto.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                if (mailPkg != null) {
+                    String cls = findMailShareActivity(mailto, mailPkg, "mail");
+                    Intent direct = new Intent(mailto);
+                    if (cls != null) {
+                        direct.setComponent(new ComponentName(mailPkg, cls));
+                    }
+                    startActivity(direct);
+                    toast("收件人、设备信息与调试包已填好，检查后发送即可");
+                    return;
+                }
+            } catch (Exception ignored) {
+            }
+        }
+
+        // 其次：邮件专用 message/rfc822 发信 Intent
         Intent mail = new Intent(Intent.ACTION_SEND);
         mail.setType("message/rfc822");
         mail.putExtra(Intent.EXTRA_EMAIL, new String[]{FEEDBACK_EMAIL});
@@ -1896,34 +1900,42 @@ public class MainActivity extends Activity {
             mail.setClipData(ClipData.newRawUri("", stream));
             mail.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         }
-        String mailPkg = findMailPackage();
         if (mailPkg != null) {
-            String cls = findMailShareActivity(mail, mailPkg);
+            String cls = findMailShareActivity(mail, mailPkg, "mail");
             if (cls != null) {
                 try {
                     Intent direct = new Intent(mail);
                     direct.setComponent(new ComponentName(mailPkg, cls));
                     startActivity(direct);
-                    toast("已打开邮件：收件人与调试包已填好，确认后发送");
+                    toast("收件人、设备信息与调试包已填好，检查后发送即可");
                     return;
                 } catch (Exception ignored) {
                 }
             }
         }
-        // 回退：按附件优先的通用类型走系统选择器
-        Intent fallback = new Intent(mail);
-        fallback.setType("*/*");
-        try {
-            copyToClipboard(FEEDBACK_EMAIL);
-            startActivity(Intent.createChooser(fallback, "选择邮件应用发送反馈"));
-            toast("收件人已复制：" + FEEDBACK_EMAIL);
-        } catch (Exception e) {
-            openEmail(subject, body);
+
+        // 兜底：mailto 纯文本（附件需手动添加，路径已复制）
+        if (zip != null) {
+            copyToClipboard(zip.getAbsolutePath());
         }
+        try {
+            String uri = "mailto:" + FEEDBACK_EMAIL
+                    + "?subject=" + Uri.encode(subject)
+                    + "&body=" + Uri.encode(body);
+            Intent sendTo = new Intent(Intent.ACTION_SENDTO, Uri.parse(uri));
+            if (mailPkg != null) {
+                sendTo.setPackage(mailPkg);
+            }
+            startActivity(sendTo);
+            toast("收件人已填好；调试包路径已复制，若缺少附件请手动添加");
+            return;
+        } catch (Exception ignored) {
+        }
+        openEmail(subject, body);
     }
 
-    /** 在指定包内找出能处理「发送邮件」Action 的 Activity（message/rfc822），优先名字含 Mail 的 */
-    private String findMailShareActivity(Intent sendIntent, String pkg) {
+    /** 在指定包内找出能处理指定 Action 的 Activity，优先名字含关键字的 */
+    private String findMailShareActivity(Intent sendIntent, String pkg, String keyword) {
         try {
             List<android.content.pm.ResolveInfo> list = getPackageManager()
                     .queryIntentActivities(sendIntent, 0);
@@ -1936,41 +1948,13 @@ public class MainActivity extends Activity {
                 if (first == null) {
                     first = name;
                 }
-                if (name != null && name.toLowerCase(Locale.US).contains("mail")) {
+                if (name != null && name.toLowerCase(Locale.US).contains(keyword)) {
                     return name;
                 }
             }
             return first;
         } catch (Exception e) {
             return null;
-        }
-    }
-
-    /** 方式二：自动填收件人/主题/正文（附件需手动添加，路径已复制到剪贴板） */
-    private void sendFeedbackMailto(File zip, String issue) {
-        String subject = "[FFmpeg GUI v" + appVersion() + "] 问题反馈 · " + android.os.Build.MODEL;
-        String body = buildFeedbackBody(issue, zip == null ? null : zip.getName());
-        Uri stream = (zip != null && zip.exists()) ? shareUri(zip) : null;
-        try {
-            String uri = "mailto:" + FEEDBACK_EMAIL
-                    + "?subject=" + Uri.encode(subject)
-                    + "&body=" + Uri.encode(body);
-            Intent sendTo = new Intent(Intent.ACTION_SENDTO, Uri.parse(uri));
-            if (stream != null) {
-                sendTo.putExtra(Intent.EXTRA_STREAM, stream);
-                sendTo.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            }
-            String mailPkg = findMailPackage();
-            if (mailPkg != null) {
-                sendTo.setPackage(mailPkg);
-            }
-            startActivity(sendTo);
-            if (zip != null) {
-                copyToClipboard(zip.getAbsolutePath());
-            }
-            toast("收件人已填好；调试包路径已复制，如缺少附件请手动添加");
-        } catch (Exception e) {
-            openEmail(subject, body);
         }
     }
 
@@ -2162,8 +2146,8 @@ public class MainActivity extends Activity {
                             new AlertDialog.Builder(MainActivity.this)
                                     .setTitle("打包完成")
                                     .setMessage("已保存至：\n" + zip.getAbsolutePath()
-                                            + "\n\n「直接反馈」会把该 zip 作为附件、\n"
-                                            + "自动带上设备信息，发送到 " + FEEDBACK_EMAIL + "。")
+                                            + "\n\n「直接反馈」会自动填好收件人 " + FEEDBACK_EMAIL + "、\n"
+                                            + "主题、设备信息，并把该 zip 作为附件。")
                                     .setPositiveButton("直接反馈", new DialogInterface.OnClickListener() {
                                         @Override
                                         public void onClick(DialogInterface d, int w) {

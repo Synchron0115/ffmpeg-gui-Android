@@ -15,14 +15,11 @@
 - **「更多」三级菜单**（原「帮助与反馈」按钮）：外观 / 日志与反馈 / 关于。
 - **深色模式**：「深色 / 浅色 / 跟随系统」三种，选择即时生效并持久保存。
 - **关于**：开源许可与第三方声明、作者邮箱 `2456562791@qq.com`（点按直接唤起邮件应用）、GitHub 仓库链接、版本号。
-- **直接反馈**：日志打包完成后新增「直接反馈」——先弹出确认框（收件人/主题/附件一目了然），
-  默认 **带附件发送**：用邮件专用 `message/rfc822` Intent 唤起邮箱应用，收件人、主题、正文模板和调试包 zip 一次性填好；
-  若个别邮箱应用未带出附件，可改用 **仅填收件人**（`mailto:`，收件人/主题/正文自动填，zip 路径已复制可手动添加）。
+- **直接反馈**：日志打包完成后点「直接反馈」即可唤起邮件应用，**一封邮件同时带好收件人、主题、正文模板与调试包 zip 附件**。
   正文自动填入通用反馈模板，并自动采集设备信息（App 版本/包名/机型/系统/外观/日志级别/采集状态/输出目录/时间），
   「问题描述」一栏填入用户在文本框填写的内容；收件人为作者邮箱 `2456562791@qq.com`。
-  > 说明：实测网易邮箱大师只能自动填好「收件人」或「附件」其中一项，因此提供两种发送方式。
 - **新图标**：浅色底的抽象构成（青柠绿圆 + 深墨蓝圆角方块 + 珊瑚橙圆点），自适应矢量 + 各密度 PNG。
-- 仓库新增两份 HTML 指令集（见下）。
+- 新增两份指令集文档：Markdown 版入仓（GitHub 直接预览、每命令一代码块），HTML 版随 Release 附件发布（离线打开、每命令一个「复制」按钮）。
 
 ### 修复
 - 布局细节：按钮尺寸缩到原约 90%、加大行距/边距并去掉系统按钮阴影裁剪，排版更宽松。
@@ -36,9 +33,11 @@
 - 「帮助与反馈」按钮改为「更多」；日志分级/采集/打包/清空整合进「更多 → 日志与反馈」。
 - 版本号 3.1（versionCode 31）。
 - 仓库新增反馈通道说明与作者邮箱；旧版本（v1.0–v2.3）合并为 `legacy-v1.0-v2.3` 标签并标注「早期版本，不推荐使用」。
-- 新增文档：`docs/ffmpeg-cheatsheet.html`（FFmpeg 常用命令手册）、`docs/ffmpeg-commands.html`（FFmpeg 指令集大全，仅保留复制功能）。
+- 新增文档：`docs/ffmpeg-cheatsheet.md`（FFmpeg 常用指令集）、`docs/ffmpeg-commands.md`（FFmpeg 指令集大全）；
+  对应 HTML 版打包为 `docs.zip` 作为 v3.1 Release 附件（解压即 `《FFmpeg 常用指令集》.html` / `《FFmpeg 指令集大全》.html`），
+  每条命令一个「复制」按钮。
 
-## [v3.0] - 2026-12-06（内部验证版，未单独发布，已并入 v3.1）
+## v3.0 - 2026-12-06（内部验证版，未单独发布，已并入 v3.1）
 
 > v2.4 的改动未单独发布，全部并入本版本。
 
@@ -137,10 +136,9 @@
 
 ---
 
-[v3.1]: https://github.com/TXH0731/ffmpeg-gui-Android/releases/tag/v3.1
-[v3.0]: https://github.com/TXH0731/ffmpeg-gui-Android/releases/tag/v3.0
-[v2.3]: https://github.com/TXH0731/ffmpeg-gui-Android/releases/tag/v2.3
-[v2.2]: https://github.com/TXH0731/ffmpeg-gui-Android/releases/tag/v2.2
-[v2.1]: https://github.com/TXH0731/ffmpeg-gui-Android/releases/tag/v2.1
-[v2.0]: https://github.com/TXH0731/ffmpeg-gui-Android/releases/tag/v2.0
-[v1.0]: https://github.com/TXH0731/ffmpeg-gui-Android/releases/tag/v1.0
+[v3.1]: https://github.com/Synchron0115/ffmpeg-gui-Android/releases/tag/v3.1
+[v2.3]: https://github.com/Synchron0115/ffmpeg-gui-Android/releases/tag/legacy-v1.0-v2.3
+[v2.2]: https://github.com/Synchron0115/ffmpeg-gui-Android/releases/tag/legacy-v1.0-v2.3
+[v2.1]: https://github.com/Synchron0115/ffmpeg-gui-Android/releases/tag/legacy-v1.0-v2.3
+[v2.0]: https://github.com/Synchron0115/ffmpeg-gui-Android/releases/tag/legacy-v1.0-v2.3
+[v1.0]: https://github.com/Synchron0115/ffmpeg-gui-Android/releases/tag/legacy-v1.0-v2.3

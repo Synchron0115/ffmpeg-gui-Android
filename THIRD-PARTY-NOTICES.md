@@ -22,7 +22,7 @@ App 自身的 Java 源码（`app/src/main/java/com/gui_ffmpeg/synchron/`）、�
 
 ## GPL 合规说明（FFmpeg 部分）
 
-- **对应源码**：本项目源码见 <https://github.com/TXH0731/ffmpeg-gui-Android>；
+- **对应源码**：本项目源码见 <https://github.com/Synchron0115/ffmpeg-gui-Android>；
   FFmpeg 源码可从 <https://ffmpeg.org/download.html> 获取，建议使用与本项目构建一致的 9.1 版本。
 - **构建配置**：随 App 分发的静态二进制的完整 `configure` 参数、工具链与校验值记录在
   [docs/ffmpeg-build.md](docs/ffmpeg-build.md)。

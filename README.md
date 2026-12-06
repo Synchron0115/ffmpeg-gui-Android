@@ -1,6 +1,6 @@
 # FFmpeg GUI（Android）
 
-[![Release](https://img.shields.io/github/v/release/TXH0731/ffmpeg-gui-Android?label=release)](https://github.com/TXH0731/ffmpeg-gui-Android/releases)
+[![Release](https://img.shields.io/github/v/release/Synchron0115/ffmpeg-gui-Android?label=release)](https://github.com/Synchron0115/ffmpeg-gui-Android/releases)
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Android%208.0%2B%20(arm64)-green)](#注意)
 
@@ -11,7 +11,7 @@
 
 ### 四步上手
 
-1. **装**：下载 [Releases](https://github.com/TXH0731/ffmpeg-gui-Android/releases) 里最新的 `ffmpeg-gui-vX.Y.apk`，
+1. **装**：下载 [Releases](https://github.com/Synchron0115/ffmpeg-gui-Android/releases) 里最新的 `ffmpeg-gui-vX.Y.apk`，
    点安装（首次会问「允许安装未知来源应用」，同意即可）；打开后允许存储权限。
 2. **选**：点「选择文件」，在系统文件选择器里挑一个视频或音频（相册、下载、U 盘都行）。
 3. **点**：想要什么点什么——
@@ -50,8 +50,8 @@ App 自身无需 root，转码由内置二进制在应用私有目录执行。
 
 ## 下载
 
-各版本 APK、源码包与 SHA256 校验文件见 [Releases](https://github.com/TXH0731/ffmpeg-gui-Android/releases)，
-最新版：[v3.1](https://github.com/TXH0731/ffmpeg-gui-Android/releases/tag/v3.1)。旧版本（v1.0–v2.3）已合并为 [legacy-v1.0-v2.3](https://github.com/TXH0731/ffmpeg-gui-Android/releases/tag/legacy-v1.0-v2.3)，**早期版本，不推荐使用**。
+各版本 APK、源码包与 SHA256 校验文件见 [Releases](https://github.com/Synchron0115/ffmpeg-gui-Android/releases)，
+最新版：[v3.1](https://github.com/Synchron0115/ffmpeg-gui-Android/releases/tag/v3.1)。旧版本（v1.0–v2.3）已合并为 [legacy-v1.0-v2.3](https://github.com/Synchron0115/ffmpeg-gui-Android/releases/tag/legacy-v1.0-v2.3)，**早期版本，不推荐使用**。
 
 ## 版本历史
 
@@ -59,13 +59,13 @@ App 自身无需 root，转码由内置二进制在应用私有目录执行。
 
 | 版本 | 日期 | 内容 |
 |---|---|---|
-| v3.1 | 2026-12-06 | 「更多」三级菜单、深色/浅色/跟随系统外观、关于页（开源许可/邮箱/GitHub）、打包后「直接反馈」邮件、修复 Markdown 表格链接渲染、浅色抽象新图标、HTML 指令集入仓 |
+| v3.1 | 2026-12-06 | 「更多」三级菜单、深色/浅色/跟随系统外观、关于页（开源许可/邮箱/GitHub）、打包后「直接反馈」邮件、修复 Markdown 表格链接渲染、浅色抽象新图标、指令集（Markdown 入仓 / HTML 进 Release） |
 | v3.0（内部版） | 2026-12-06 | 现代深色 + 青色高光全新 UI（固定深色）、新图标、包名改为 com.gui_ffmpeg.synchron、控制台不再强制滚底、「加背景音」以视频为基底、GPL-3.0 开源合规 |
-| [v2.3](https://github.com/TXH0731/ffmpeg-gui-Android/releases/tag/v2.3) | 2026-12-06 | 「帮助与反馈」（日志分级 / 调试采集 / 一键打包 / 文件分享）、修复打开输出文件夹、属性失败诊断、控制台补刷 |
-| [v2.2](https://github.com/TXH0731/ffmpeg-gui-Android/releases/tag/v2.2) | 2026-12-06 | 深浅色实时响应、属性信息详细中文化、输出提示 + 打开文件夹、命令框加高、Log/属性信息分类 |
-| [v2.1](https://github.com/TXH0731/ffmpeg-gui-Android/releases/tag/v2.1) | 2026-12-06 | 深浅色主题、属性信息 Markdown + 内置阅读器 |
-| [v2.0](https://github.com/TXH0731/ffmpeg-gui-Android/releases/tag/v2.0) | 2026-12-06 | 系统文件选择器、属性信息、B 站合成、拼接/配乐、批量处理、指令集大全 |
-| [v1.0](https://github.com/TXH0731/ffmpeg-gui-Android/releases/tag/v1.0) | 2026-12-06 | 初版：内置 FFmpeg + 6 项预设 + 完整命令 |
+| [v2.3](https://github.com/Synchron0115/ffmpeg-gui-Android/releases/tag/legacy-v1.0-v2.3) | 2026-12-06 | 「帮助与反馈」（日志分级 / 调试采集 / 一键打包 / 文件分享）、修复打开输出文件夹、属性失败诊断、控制台补刷 |
+| [v2.2](https://github.com/Synchron0115/ffmpeg-gui-Android/releases/tag/legacy-v1.0-v2.3) | 2026-12-06 | 深浅色实时响应、属性信息详细中文化、输出提示 + 打开文件夹、命令框加高、Log/属性信息分类 |
+| [v2.1](https://github.com/Synchron0115/ffmpeg-gui-Android/releases/tag/legacy-v1.0-v2.3) | 2026-12-06 | 深浅色主题、属性信息 Markdown + 内置阅读器 |
+| [v2.0](https://github.com/Synchron0115/ffmpeg-gui-Android/releases/tag/legacy-v1.0-v2.3) | 2026-12-06 | 系统文件选择器、属性信息、B 站合成、拼接/配乐、批量处理、指令集大全 |
+| [v1.0](https://github.com/Synchron0115/ffmpeg-gui-Android/releases/tag/legacy-v1.0-v2.3) | 2026-12-06 | 初版：内置 FFmpeg + 6 项预设 + 完整命令 |
 
 ## 目录结构
 
@@ -75,8 +75,8 @@ ffmpeg-gui/
 ├── LICENSE / THIRD-PARTY-NOTICES.md   # GPL-3.0 与第三方组件声明
 ├── licenses/                  # 各第三方组件许可证全文
 ├── docs/ffmpeg-build.md       # 内置 FFmpeg 的构建配置与源码校验值
-├── docs/ffmpeg-cheatsheet.html# FFmpeg 常用命令手册（HTML 版）
-├── docs/ffmpeg-commands.html  # FFmpeg 指令集大全（HTML 版，仅复制）
+├── docs/ffmpeg-cheatsheet.md  # FFmpeg 常用指令集（Markdown 版，每命令一代码块）
+├── docs/ffmpeg-commands.md    # FFmpeg 指令集大全（Markdown 版，每命令一代码块）
 ├── checksums/                 # 各版本 APK 与源码包的 SHA256
 ├── settings.gradle / build.gradle / gradle.properties
 └── app/
@@ -85,10 +85,11 @@ ffmpeg-gui/
         ├── AndroidManifest.xml
         ├── assets/ffmpeg          # 内置静态二进制（未入库，见下方说明）
         ├── assets/commands.html   # 指令集大全（WebView）
-        ├── java/com/dsh/ffmpegui/
+        ├── java/com/gui_ffmpeg/synchron/
         │   ├── MainActivity.java  # 主界面
         │   ├── WebActivity.java   # 指令集 WebView
         │   ├── MdActivity.java    # Markdown 阅读器（v2.1+）
+        │   ├── ThemeUtil.java     # 深色 / 浅色 / 跟随系统（v3.1+）
         │   └── ShareProvider.java # 只读文件分享 Provider（v2.3+）
         └── assets/licenses/     # APK 内自带的许可证与第三方声明（v3.0+）
         └── res/                   # 布局 / 颜色 / 主题 / drawable
@@ -125,15 +126,23 @@ SHA256：`096a799c61bfab505009a0c1e97e23cadfb70adc504d20cbc30042fed4f535a7`
 
 - **作者邮箱**：`2456562791@qq.com`（[点击发邮件](mailto:2456562791@qq.com)）
 - **App 内反馈**：「更多 → 日志与反馈 → 采集调试信息 → 打包调试信息与问题 → 直接反馈」，
-  默认「带附件发送」会一次性填好收件人、主题、反馈模板与调试包 zip（附设备信息）；
-  若邮箱应用未带出附件，可改用「仅填收件人」再手动添加，收件人恒为作者邮箱。
-- **GitHub Issues**：<https://github.com/TXH0731/ffmpeg-gui-Android/issues>
+  会一次填好收件人、主题、反馈模板与调试包 zip 附件（附设备信息），检查后发送即可。
+- **GitHub Issues**：<https://github.com/Synchron0115/ffmpeg-gui-Android/issues>
 - 反馈时请尽量说明：机型与系统版本、操作步骤、期望结果与实际结果；有调试包更好。
 
-## 指令集（HTML）
+## 指令集（Markdown / HTML）
 
-- [FFmpeg 常用命令手册](docs/ffmpeg-cheatsheet.html)：常用场景与命令，代码块一键复制。
-- [FFmpeg 指令集大全](docs/ffmpeg-commands.html)：按场景分组的完整命令清单，仅保留「复制」按钮。
+仓库内提供 Markdown 版（GitHub 网页直接预览；每命令一个代码块，网页上每块自带「复制」按钮）：
+
+- [FFmpeg 常用指令集](docs/ffmpeg-cheatsheet.md)：常用场景与命令。
+- [FFmpeg 指令集大全](docs/ffmpeg-commands.md)：按场景分组的完整命令清单。
+
+Markdown 是纯文本格式，本身不含按钮；手机 / 本地打开时没有「复制」按钮（按钮由 GitHub 网页渲染）。
+要逐条复制，请用 Release 附件的 `docs.zip`（解压后是两个 HTML，离线浏览器打开，每条命令一个「复制」按钮，
+指令集大全还带搜索；GitHub 附件名不支持中文，所以统一打包成 `docs.zip`）：
+
+- [v3.1 Release](https://github.com/Synchron0115/ffmpeg-gui-Android/releases/tag/v3.1)：`docs.zip` 内含
+  `《FFmpeg 常用指令集》.html` 与 `《FFmpeg 指令集大全》.html`。
 
 ## 校验
 
