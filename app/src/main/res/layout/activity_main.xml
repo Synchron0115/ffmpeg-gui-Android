@@ -3,7 +3,8 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
-    android:padding="12dp">
+    android:background="#101010"
+    android:padding="10dp">
 
     <TextView
         android:layout_width="match_parent"
@@ -11,36 +12,108 @@
         android:text="FFmpeg GUI"
         android:textSize="20sp"
         android:textStyle="bold"
+        android:textColor="#FFFFFF" />
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="FFmpeg 9.1 静态 · 输出 /sdcard/Download/ffmpeg-gui/"
+        android:textSize="10sp"
+        android:textColor="#9E9E9E"
+        android:paddingBottom="6dp" />
+
+    <!-- 输入区 -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:paddingBottom="4dp">
+
+        <Button
+            android:id="@+id/btnPick"
+            android:layout_width="0dp"
+            android:layout_height="44dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_btn"
+            android:backgroundTint="#FFD54F"
+            android:text="选择文件"
+            android:textColor="#000000"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btnPickFolder"
+            android:layout_width="0dp"
+            android:layout_height="44dp"
+            android:layout_weight="1"
+            android:layout_marginStart="6dp"
+            android:background="@drawable/bg_btn"
+            android:backgroundTint="#FFD54F"
+            android:text="选择文件夹"
+            android:textColor="#000000"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/tvInput"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="（未选择文件）"
+        android:textColor="#9E9E9E"
+        android:textSize="10sp"
+        android:ellipsize="middle"
+        android:singleLine="true"
         android:paddingBottom="6dp" />
 
     <TextView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:text="单文件工具"
+        android:textColor="#64B5F6"
         android:textSize="12sp"
-        android:text="内置 FFmpeg 9.1 静态版 · 输出到 /sdcard/Download/ffmpeg-gui/" />
+        android:textStyle="bold"
+        android:paddingBottom="3dp" />
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="horizontal"
-        android:gravity="center_vertical"
-        android:paddingTop="8dp">
+        android:paddingBottom="4dp">
 
         <Button
-            android:id="@+id/btnPick"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="选择文件" />
-
-        <TextView
-            android:id="@+id/tvInput"
+            android:id="@+id/btnInfo"
             android:layout_width="0dp"
-            android:layout_height="wrap_content"
+            android:layout_height="40dp"
             android:layout_weight="1"
-            android:layout_marginStart="8dp"
-            android:ellipsize="middle"
-            android:singleLine="true"
-            android:text="（未选择）"
+            android:background="@drawable/bg_btn"
+            android:backgroundTint="#4DD0E1"
+            android:text="属性信息"
+            android:textColor="#000000"
+            android:textSize="12sp" />
+
+        <Button
+            android:id="@+id/btnAudio"
+            android:layout_width="0dp"
+            android:layout_height="40dp"
+            android:layout_weight="1"
+            android:layout_marginStart="6dp"
+            android:background="@drawable/bg_btn"
+            android:backgroundTint="#4DD0E1"
+            android:text="提取音频"
+            android:textColor="#000000"
+            android:textSize="12sp" />
+
+        <Button
+            android:id="@+id/btnCompress"
+            android:layout_width="0dp"
+            android:layout_height="40dp"
+            android:layout_weight="1"
+            android:layout_marginStart="6dp"
+            android:background="@drawable/bg_btn"
+            android:backgroundTint="#4DD0E1"
+            android:text="压缩视频"
+            android:textColor="#000000"
             android:textSize="12sp" />
     </LinearLayout>
 
@@ -48,108 +121,226 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="horizontal"
-        android:paddingTop="8dp">
-
-        <Button
-            android:id="@+id/btnMp4"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:textSize="12sp"
-            android:text="转MP4" />
-
-        <Button
-            android:id="@+id/btnCompress"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:textSize="12sp"
-            android:text="压缩视频" />
-
-        <Button
-            android:id="@+id/btnMp3"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:textSize="12sp"
-            android:text="提MP3" />
-    </LinearLayout>
-
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="horizontal">
+        android:paddingBottom="6dp">
 
         <Button
             android:id="@+id/btnGif"
             android:layout_width="0dp"
-            android:layout_height="wrap_content"
+            android:layout_height="40dp"
             android:layout_weight="1"
-            android:textSize="12sp"
-            android:text="转GIF" />
+            android:background="@drawable/bg_btn"
+            android:backgroundTint="#4DD0E1"
+            android:text="转GIF"
+            android:textColor="#000000"
+            android:textSize="12sp" />
 
         <Button
             android:id="@+id/btnSnap"
             android:layout_width="0dp"
-            android:layout_height="wrap_content"
+            android:layout_height="40dp"
             android:layout_weight="1"
-            android:textSize="12sp"
-            android:text="截图" />
+            android:layout_marginStart="6dp"
+            android:background="@drawable/bg_btn"
+            android:backgroundTint="#4DD0E1"
+            android:text="截图"
+            android:textColor="#000000"
+            android:textSize="12sp" />
 
         <Button
-            android:id="@+id/btnFlac"
+            android:id="@+id/btnTest10"
             android:layout_width="0dp"
-            android:layout_height="wrap_content"
+            android:layout_height="40dp"
             android:layout_weight="1"
-            android:textSize="12sp"
-            android:text="提FLAC" />
+            android:layout_marginStart="6dp"
+            android:background="@drawable/bg_btn"
+            android:backgroundTint="#4DD0E1"
+            android:text="试转10秒"
+            android:textColor="#000000"
+            android:textSize="12sp" />
     </LinearLayout>
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="多文件 / 合成"
+        android:textColor="#81C784"
+        android:textSize="12sp"
+        android:textStyle="bold"
+        android:paddingBottom="3dp" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:paddingBottom="6dp">
+
+        <Button
+            android:id="@+id/btnBili"
+            android:layout_width="0dp"
+            android:layout_height="40dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_btn"
+            android:backgroundTint="#81C784"
+            android:text="B站合成"
+            android:textColor="#000000"
+            android:textSize="12sp" />
+
+        <Button
+            android:id="@+id/btnConcat"
+            android:layout_width="0dp"
+            android:layout_height="40dp"
+            android:layout_weight="1"
+            android:layout_marginStart="6dp"
+            android:background="@drawable/bg_btn"
+            android:backgroundTint="#81C784"
+            android:text="视频拼接"
+            android:textColor="#000000"
+            android:textSize="12sp" />
+
+        <Button
+            android:id="@+id/btnMusic"
+            android:layout_width="0dp"
+            android:layout_height="40dp"
+            android:layout_weight="1"
+            android:layout_marginStart="6dp"
+            android:background="@drawable/bg_btn"
+            android:backgroundTint="#81C784"
+            android:text="加背景音"
+            android:textColor="#000000"
+            android:textSize="12sp" />
+    </LinearLayout>
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="批量处理（需先选文件夹）"
+        android:textColor="#FFB74D"
+        android:textSize="12sp"
+        android:textStyle="bold"
+        android:paddingBottom="3dp" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:paddingBottom="6dp">
+
+        <Button
+            android:id="@+id/btnBatchMp3"
+            android:layout_width="0dp"
+            android:layout_height="40dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_btn"
+            android:backgroundTint="#FFB74D"
+            android:text="批量转MP3"
+            android:textColor="#000000"
+            android:textSize="12sp" />
+
+        <Button
+            android:id="@+id/btnBatchCompress"
+            android:layout_width="0dp"
+            android:layout_height="40dp"
+            android:layout_weight="1"
+            android:layout_marginStart="6dp"
+            android:background="@drawable/bg_btn"
+            android:backgroundTint="#FFB74D"
+            android:text="批量压缩"
+            android:textColor="#000000"
+            android:textSize="12sp" />
+    </LinearLayout>
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="自定义"
+        android:textColor="#CE93D8"
+        android:textSize="12sp"
+        android:textStyle="bold"
+        android:paddingBottom="3dp" />
 
     <EditText
         android:id="@+id/etExtra"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:background="@drawable/bg_edit"
         android:hint="额外参数（可选，如 -ss 00:00:10 -t 30）"
+        android:textColor="#FFFFFF"
+        android:textColorHint="#808080"
         android:inputType="text"
         android:singleLine="true"
+        android:textSize="12sp" />
+
+    <EditText
+        android:id="@+id/etFullCmd"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@drawable/bg_edit"
+        android:hint="完整命令（可写任意 ffmpeg 命令，如：ffmpeg -i 输入.mp4 -c copy 输出.mp4）"
+        android:textColor="#FFFFFF"
+        android:textColorHint="#808080"
+        android:inputType="textMultiLine"
+        android:maxLines="3"
         android:textSize="12sp" />
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="horizontal">
+        android:orientation="horizontal"
+        android:paddingBottom="4dp">
 
         <Button
             android:id="@+id/btnRun"
             android:layout_width="0dp"
-            android:layout_height="wrap_content"
+            android:layout_height="44dp"
             android:layout_weight="1"
-            android:text="开始执行" />
+            android:background="@drawable/bg_btn"
+            android:backgroundTint="#66BB6A"
+            android:text="执行"
+            android:textColor="#000000"
+            android:textSize="14sp"
+            android:textStyle="bold" />
 
         <Button
             android:id="@+id/btnCancel"
             android:layout_width="0dp"
-            android:layout_height="wrap_content"
+            android:layout_height="44dp"
             android:layout_weight="1"
+            android:layout_marginStart="6dp"
+            android:background="@drawable/bg_btn"
+            android:backgroundTint="#EF5350"
             android:text="取消"
-            android:enabled="false" />
+            android:textColor="#000000"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btnClear"
+            android:layout_width="0dp"
+            android:layout_height="44dp"
+            android:layout_weight="1"
+            android:layout_marginStart="6dp"
+            android:background="@drawable/bg_btn"
+            android:backgroundTint="#BDBDBD"
+            android:text="清空日志"
+            android:textColor="#000000"
+            android:textSize="12sp" />
     </LinearLayout>
 
     <TextView
         android:id="@+id/tvStatus"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:paddingTop="4dp"
-        android:paddingBottom="4dp"
-        android:text="状态：就绪"
-        android:textSize="12sp" />
+        android:text="状态：正在准备…"
+        android:textColor="#FFD54F"
+        android:textSize="11sp"
+        android:paddingBottom="3dp" />
 
     <ScrollView
         android:id="@+id/svLog"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
-        android:background="#F5F5F5"
+        android:background="#000000"
         android:padding="4dp">
 
         <TextView
@@ -157,7 +348,19 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:fontFamily="monospace"
+            android:textColor="#FFFFFF"
             android:textSize="10sp" />
     </ScrollView>
+
+    <TextView
+        android:id="@+id/tvLink"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="ffmpeg指令集大全"
+        android:textColor="#64B5F6"
+        android:textSize="13sp"
+        android:gravity="center"
+        android:paddingTop="6dp"
+        android:paddingBottom="2dp" />
 
 </LinearLayout>

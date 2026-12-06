@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>FFmpeg 指令集大全</title>
+<style>
+  html, body { margin: 0; padding: 0; background: #101010; color: #FFFFFF; font-family: sans-serif; }
+
+  body { padding: 10px 10px 40px; }
+  h1 { font-size: 17px; color: #FFD54F; margin: 4px 0 6px; }
+  .desc { font-size: 11px; color: #9E9E9E; margin: 0 0 8px; }
+  h2 { font-size: 14px; color: #64B5F6; margin: 18px 0 6px; padding-bottom: 4px; border-bottom: 1px solid #333; }
+  .card { background: #1A1A1A; border: 1px solid #333; border-radius: 10px; padding: 8px 10px; margin: 8px 0; }
+  .card .name { font-size: 13px; font-weight: bold; color: #FFFFFF; }
+  .card .sub { font-size: 10px; color: #9E9E9E; margin: 2px 0 6px; }
+  textarea { width: 100%; box-sizing: border-box; background: #000; color: #B2FF59; border: 1px solid #444;
+    border-radius: 8px; font-family: monospace; font-size: 11px; line-height: 1.5; padding: 7px;
+    min-height: 56px; resize: vertical; }
+  .btns { margin-top: 6px; }
+  button { border: none; border-radius: 8px; padding: 7px 14px; font-size: 12px; font-weight: bold;
+    margin-right: 6px; color: #000; }
+  .pick { background: #FFD54F; }
+  .copy { background: #CE93D8; }
+  .exec { background: #81C784; }
+</style>
+</head>
+<body>
+<h1>FFmpeg 指令集大全</h1>
+<p class="desc">点「选文件」自动填入路径 · 点「执行」在 App 内运行 · 点「复制」复制命令 · 输出目录 /sdcard/Download/ffmpeg-gui/</p>
+<div id="app"></div>
+
+<script>
+var OUT = "/sdcard/Download/ffmpeg-gui/";
+
+var groups = [
+  {
+    title: "查看信息",
+    items: [
+      { name: "全部属性信息", desc: "完整列出时长/码率/编解码/分辨率/元数据", out: "", tpl: "ffmpeg -hide_banner -i {输入}" },
+      { name: "支持的编码器", desc: "列出本机 ffmpeg 可用的所有编码器", out: "", tpl: "ffmpeg -hide_banner -encoders" }
+    ]
+  },
+  {
+    title: "B 站缓存合成",
+    items: [
+      { name: "m4s 视频 + 音频合成 MP4", desc: "把 video.m4s 和 audio.m4s 合成为完整视频，秒级完成", out: "B站合成.mp4",
+        tpl: "ffmpeg -y -i 视频.m4s -i 音频.m4s -c copy {输出}" },
+      { name: "只提音频 MP3", desc: "从 m4s 音频文件直接转 mp3", out: "音频.mp3",
+        tpl: "ffmpeg -y -i 音频.m4s -vn -c:a libmp3lame -b:a 128k {输出}" }
+    ]
+  },
+  {
+    title: "格式转换",
+    items: [
+      { name: "MP4 → MKV", desc: "换容器不重编码，秒级完成", out: "output.mkv",
+        tpl: "ffmpeg -y -i {输入} -c copy {输出}" },
+      { name: "MKV → MP4", desc: "重编码为 H.264，兼容性最好", out: "output.mp4",
+        tpl: "ffmpeg -y -i {输入} -c:v libx264 -crf 23 -c:a aac -b:a 128k {输出}" },
+      { name: "转 WebM", desc: "VP9 + Opus 编码", out: "output.webm",
+        tpl: "ffmpeg -y -i {输入} -c:v libvpx-vp9 -crf 32 -b:v 0 -c:a libopus {输出}" },
+      { name: "AV1 转 H.264", desc: "B 站 AV1 视频转兼容性最好的 H.264", out: "output_h264.mp4",
+        tpl: "ffmpeg -y -i {输入} -c:v libx264 -crf 23 -preset medium -c:a copy {输出}" }
+    ]
+  },
+  {
+    title: "提取音频",
+    items: [
+      { name: "提 MP3（192k）", desc: "", out: "audio.mp3",
+        tpl: "ffmpeg -y -i {输入} -vn -c:a libmp3lame -b:a 192k {输出}" },
+      { name: "提 AAC（无损复制）", desc: "不重编码，秒级完成", out: "audio.m4a",
+        tpl: "ffmpeg -y -i {输入} -vn -c:a copy {输出}" },
+      { name: "提 FLAC（无损）", desc: "", out: "audio.flac",
+        tpl: "ffmpeg -y -i {输入} -vn -c:a flac {输出}" },
+      { name: "提 OGG（Vorbis）", desc: "", out: "audio.ogg",
+        tpl: "ffmpeg -y -i {输入} -vn -c:a libvorbis -q:a 5 {输出}" }
+    ]
+  },
+  {
+    title: "压缩视频",
+    items: [
+      { name: "均衡压缩（CRF 28）", desc: "压缩率与画质平衡", out: "compress.mp4",
+        tpl: "ffmpeg -y -i {输入} -c:v libx264 -crf 28 -preset fast -c:a aac -b:a 96k {输出}" },
+      { name: "压到 720p", desc: "缩小分辨率省流量", out: "720p.mp4",
+        tpl: "ffmpeg -y -i {输入} -vf scale=-2:720 -c:v libx264 -crf 28 -c:a aac -b:a 96k {输出}" },
+      { name: "压到 480p", desc: "大幅减小体积", out: "480p.mp4",
+        tpl: "ffmpeg -y -i {输入} -vf scale=-2:480 -c:v libx264 -crf 30 -c:a aac -b:a 64k {输出}" }
+    ]
+  },
+  {
+    title: "剪辑截取",
+    items: [
+      { name: "快速截取（从 0:10 截 30 秒）", desc: "流复制，秒级完成", out: "clip.mp4",
+        tpl: "ffmpeg -y -ss 00:00:10 -i {输入} -t 30 -c copy {输出}" },
+      { name: "精确截取（重编码）", desc: "时间点精确，画质略有损失", out: "clip.mp4",
+        tpl: "ffmpeg -y -i {输入} -ss 00:00:10 -t 30 -c:v libx264 -crf 23 -c:a aac {输出}" }
+    ]
+  },
+  {
+    title: "截图 / 图片",
+    items: [
+      { name: "截取第 5 秒画面", desc: "", out: "snap.jpg",
+        tpl: "ffmpeg -y -ss 5 -i {输入} -frames:v 1 {输出}" },
+      { name: "每秒截一帧", desc: "输出 图001.jpg 图002.jpg …", out: "",
+        tpl: "ffmpeg -y -i {输入} -vf fps=1 图%03d.jpg" },
+      { name: "图片缩放", desc: "", out: "small.jpg",
+        tpl: "ffmpeg -y -i {输入} -vf scale=1080:-2 -q:v 3 {输出}" },
+      { name: "图片转 PNG", desc: "", out: "photo.png",
+        tpl: "ffmpeg -y -i {输入} {输出}" }
+    ]
+  },
+  {
+    title: "动图 GIF",
+    items: [
+      { name: "视频转 GIF（高质量）", desc: "调色板优化，画质好体积小", out: "anim.gif",
+        tpl: "ffmpeg -y -i {输入} -vf fps=12,scale=480:-1:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse {输出}" },
+      { name: "GIF 转 MP4", desc: "", out: "anim.mp4",
+        tpl: "ffmpeg -y -i {输入} -movflags faststart -pix_fmt yuv420p {输出}" }
+    ]
+  },
+  {
+    title: "音频处理",
+    items: [
+      { name: "音量放大 2 倍", desc: "", out: "loud.mp3",
+        tpl: "ffmpeg -y -i {输入} -af volume=2.0 {输出}" },
+      { name: "变速 1.5 倍（音调会变）", desc: "", out: "fast.mp3",
+        tpl: "ffmpeg -y -i {输入} -af atempo=1.5 {输出}" },
+      { name: "音量标准化（播客）", desc: "响度统一到 -16 LUFS", out: "norm.mp3",
+        tpl: "ffmpeg -y -i {输入} -af loudnorm=I=-16:TP=-1.5:LRA=11 {输出}" },
+      { name: "截取音频前 30 秒", desc: "", out: "clip.mp3",
+        tpl: "ffmpeg -y -i {输入} -t 30 -c copy {输出}" }
+    ]
+  },
+  {
+    title: "拼接 / 合成",
+    items: [
+      { name: "多视频拼接", desc: "同编码同分辨率才能用 -c copy；GUI 视频拼接按钮更方便", out: "",
+        tpl: "printf \"file 'v1.mp4'\\nfile 'v2.mp4'\\n\" > list.txt && ffmpeg -y -f concat -safe 0 -i list.txt -c copy 拼接.mp4" },
+      { name: "给视频加背景音（替换原音轨）", desc: "", out: "配乐.mp4",
+        tpl: "ffmpeg -y -i 视频.mp4 -i 音乐.mp3 -map 0:v -map 1:a -shortest -c:v copy -c:a aac {输出}" },
+      { name: "混音（原声+背景音乐）", desc: "背景音乐音量压到 0.3", out: "混音.mp4",
+        tpl: "ffmpeg -y -i 视频.mp4 -i 音乐.mp3 -filter_complex \"[0:a]volume=1.0[a0];[1:a]volume=0.3[a1];[a0][a1]amix=inputs=2:duration=first\" -map 0:v -map \"[a]\" -c:v copy -c:a aac {输出}" },
+      { name: "音频延迟 2 秒", desc: "", out: "延迟.mp4",
+        tpl: "ffmpeg -y -i 视频.mp4 -itsoffset 2 -i 视频.mp4 -map 0:v -map 1:a -c copy {输出}" }
+    ]
+  },
+  {
+    title: "画面处理",
+    items: [
+      { name: "缩放（宽 1280）", desc: "", out: "scale.mp4",
+        tpl: "ffmpeg -y -i {输入} -vf scale=1280:-2 {输出}" },
+      { name: "裁剪（100,50 起 640x480）", desc: "", out: "crop.mp4",
+        tpl: "ffmpeg -y -i {输入} -vf crop=640:480:100:50 {输出}" },
+      { name: "旋转 90 度", desc: "transpose=1 顺时针，2 逆时针", out: "rot.mp4",
+        tpl: "ffmpeg -y -i {输入} -vf transpose=1 {输出}" },
+      { name: "左右镜像", desc: "", out: "flip.mp4",
+        tpl: "ffmpeg -y -i {输入} -vf hflip {输出}" },
+      { name: "帧率改为 30", desc: "", out: "30fps.mp4",
+        tpl: "ffmpeg -y -i {输入} -r 30 {输出}" },
+      { name: "加黑边到 1080x1920 竖屏", desc: "", out: "pad.mp4",
+        tpl: "ffmpeg -y -i {输入} -vf pad=1080:1920:(ow-iw)/2:(oh-ih)/2:black {输出}" }
+    ]
+  },
+  {
+    title: "批量处理（sh 循环）",
+    items: [
+      { name: "批量转 MP3", desc: "把某文件夹里的 mp4 全部转 mp3，改路径即可", out: "",
+        tpl: "for f in /sdcard/XXX/*.mp4; do ffmpeg -y -i \"$f\" -vn -c:a libmp3lame -b:a 192k \"${f%.mp4}.mp3\"; done" },
+      { name: "批量压缩", desc: "把某文件夹里的视频全部压缩", out: "",
+        tpl: "for f in /sdcard/XXX/*.mp4; do ffmpeg -y -i \"$f\" -c:v libx264 -crf 28 -preset fast -c:a aac -b:a 96k \"/sdcard/Download/ffmpeg-gui/small_$(basename \"$f\")\"; done" }
+    ]
+  },
+  {
+    title: "实用技巧",
+    items: [
+      { name: "网络优化（faststart）", desc: "把索引挪到文件头，网页秒开", out: "web.mp4",
+        tpl: "ffmpeg -y -i {输入} -c copy -movflags +faststart {输出}" },
+      { name: "只出视频不要音频", desc: "", out: "video_only.mp4",
+        tpl: "ffmpeg -y -i {输入} -an -c:v copy {输出}" },
+      { name: "只出音频不要视频", desc: "", out: "audio_only.m4a",
+        tpl: "ffmpeg -y -i {输入} -vn -c:a copy {输出}" },
+      { name: "试转前 10 秒", desc: "验证参数，避免白转大文件", out: "test10.mp4",
+        tpl: "ffmpeg -y -ss 0 -t 10 -i {输入} -c:v libx264 -crf 28 {输出}" }
+    ]
+  }
+];
+
+var cards = {};
+
+function build() {
+  var app = document.getElementById("app");
+  for (var gi = 0; gi < groups.length; gi++) {
+    var g = groups[gi];
+    var h = document.createElement("h2");
+    h.textContent = g.title;
+    app.appendChild(h);
+    for (var ii = 0; ii < g.items.length; ii++) {
+      var it = g.items[ii];
+      var id = "g" + gi + "_i" + ii;
+      var card = document.createElement("div");
+      card.className = "card";
+      var nameEl = document.createElement("div");
+      nameEl.className = "name";
+      nameEl.textContent = it.name;
+      card.appendChild(nameEl);
+      if (it.desc) {
+        var sub = document.createElement("div");
+        sub.className = "sub";
+        sub.textContent = it.desc;
+        card.appendChild(sub);
+      }
+      var ta = document.createElement("textarea");
+      ta.value = it.tpl;
+      card.appendChild(ta);
+      var btns = document.createElement("div");
+      btns.className = "btns";
+      btns.appendChild(makeBtn("选文件", "pick", id, pick));
+      btns.appendChild(makeBtn("执行", "exec", id, execCmd));
+      btns.appendChild(makeBtn("复制", "copy", id, copyCmd));
+      card.appendChild(btns);
+      app.appendChild(card);
+      cards[id] = { ta: ta, item: it };
+    }
+  }
+}
+
+function makeBtn(label, cls, id, fn) {
+  var b = document.createElement("button");
+  b.className = cls;
+  b.textContent = label;
+  b.onclick = function () { fn(id); };
+  return b;
+}
+
+function pick(id) {
+  Android.pickFile(id);
+}
+
+window.onFilePicked = function (id, path) {
+  var c = cards[id];
+  if (!c) return;
+  c.ta.value = c.ta.value.replace(/\{输入\}/g, path);
+};
+
+function finalCmd(id) {
+  var c = cards[id];
+  var v = c.ta.value;
+  if (c.item.out) {
+    v = v.replace(/\{输出\}/g, OUT + c.item.out);
+  }
+  return v;
+}
+
+function execCmd(id) {
+  Android.exec(finalCmd(id));
+}
+
+function copyCmd(id) {
+  Android.copyText(finalCmd(id));
+}
+
+build();
+</script>
+</body>
+</html>
