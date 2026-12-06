@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0A0E14" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#F4F7FA" media="(prefers-color-scheme: light)">
+<title>FFmpeg 指令集大全</title>
+<style>
+
+:root{
+  --bg:#0A0E14;
+  --card:#121A24;
+  --accent:#22D3EE;
+  --text:#E6EEF6;
+  --muted:#93A6B8;
+  --border:#22303F;
+  --code-bg:#0D151E;
+  --code-text:#D7E6F2;
+  --accent-soft:rgba(34,211,238,.10);
+  --accent-border:rgba(34,211,238,.30);
+  --shadow:0 10px 28px rgba(0,0,0,.30);
+  --hero-glow:rgba(34,211,238,.14);
+}
+@media (prefers-color-scheme: light){
+  :root{
+    --bg:#F4F7FA;
+    --card:#FFFFFF;
+    --accent:#0891B2;
+    --text:#0F172A;
+    --muted:#5B6B7C;
+    --border:#DDE6EE;
+    --code-bg:#F7FAFC;
+    --code-text:#1E293B;
+    --accent-soft:rgba(8,145,178,.08);
+    --accent-border:rgba(8,145,178,.28);
+    --shadow:0 8px 22px rgba(15,23,42,.06);
+    --hero-glow:rgba(8,145,178,.10);
+  }
+}
+*,*::before,*::after{box-sizing:border-box}
+html{scroll-behavior:smooth;-webkit-text-size-adjust:100%;color-scheme:dark light}
+body{
+  margin:0;background:var(--bg);color:var(--text);
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Noto Sans SC","PingFang SC","Microsoft YaHei",sans-serif;
+  font-size:15px;line-height:1.75;-webkit-font-smoothing:antialiased;
+}
+[hidden]{display:none!important}
+.wrap{width:100%;max-width:880px;margin:0 auto;padding:0 16px}
+a{color:var(--accent);text-decoration:none}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}
+.hero{position:relative;overflow:hidden;padding:38px 0 18px}
+.hero::after{content:"";position:absolute;left:-20%;right:-20%;top:-80px;height:260px;background:radial-gradient(55% 100% at 30% 0%,var(--hero-glow),transparent 70%);pointer-events:none}
+.hero .wrap{position:relative;z-index:1}
+.chip{display:inline-flex;align-items:center;gap:6px;font-size:11px;letter-spacing:.08em;color:var(--accent);background:var(--accent-soft);border:1px solid var(--accent-border);padding:3px 10px;border-radius:999px;font-weight:600}
+.hero h1{font-size:clamp(21px,5.6vw,30px);line-height:1.32;margin:14px 0 10px;font-weight:700;letter-spacing:.01em}
+.hero h1 .hl{color:var(--accent)}
+.hero .sub{margin:0;color:var(--muted);font-size:13.5px;line-height:1.7}
+.hero .sub code{
+  font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
+  font-size:.9em;color:var(--accent);background:var(--accent-soft);
+  border:1px solid var(--accent-border);border-radius:5px;padding:1px 5px;word-break:break-word;
+}
+.toolbar{position:sticky;top:0;z-index:10;display:flex;align-items:center;gap:10px;padding:10px 0;background:var(--bg);border-bottom:1px solid var(--border)}
+.search{flex:1 1 auto;min-width:0;background:var(--card);border:1px solid var(--border);border-radius:10px;padding:9px 12px;font-family:inherit;font-size:15px;color:var(--text);outline:none;transition:border-color .15s,box-shadow .15s;-webkit-appearance:none;appearance:none}
+.search::placeholder{color:var(--muted)}
+.search:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.count{flex:none;font-size:12px;color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums}
+.group{margin-top:26px}
+.group h2{display:flex;align-items:center;gap:10px;font-size:18px;line-height:1.4;margin:0 0 10px;padding-bottom:8px;border-bottom:1px solid var(--border);font-weight:650;letter-spacing:.01em}
+.group h2::before{content:"";flex:none;width:4px;height:16px;background:var(--accent);border-radius:2px}
+.group-count{margin-left:auto;flex:none;font-size:11.5px;font-weight:600;color:var(--accent);background:var(--accent-soft);border:1px solid var(--accent-border);border-radius:999px;padding:1px 8px;line-height:1.6}
+.card{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:12px 14px;margin:10px 0;box-shadow:var(--shadow);transition:border-color .15s}
+@media (hover:hover){.card:hover{border-color:var(--accent-border)}}
+.card-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.card .name{font-size:14.5px;font-weight:600;line-height:1.55;margin:0}
+.card .desc{margin:5px 0 0;color:var(--muted);font-size:12.5px;line-height:1.65}
+.card pre{margin:10px 0 0;padding:10px 12px;background:var(--code-bg);border:1px solid var(--border);border-radius:9px;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:thin}
+.card pre code{display:block;white-space:pre;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;font-size:12.5px;line-height:1.65;color:var(--code-text);background:none;border:0;padding:0}
+.card pre::-webkit-scrollbar{height:6px}
+.card pre::-webkit-scrollbar-thumb{background:var(--border);border-radius:3px}
+.copy-btn{flex:none;display:inline-flex;align-items:center;justify-content:center;border:1px solid var(--accent-border);background:var(--accent-soft);color:var(--accent);font-family:inherit;font-size:12px;font-weight:600;line-height:1.5;padding:3px 11px;border-radius:7px;cursor:pointer;transition:background .18s,color .18s,border-color .18s,transform .1s;-webkit-tap-highlight-color:transparent;margin-top:1px}
+.copy-btn:hover{background:var(--accent-border)}
+.copy-btn:active{transform:scale(.97)}
+.copy-btn.done{background:var(--accent);border-color:var(--accent);color:var(--bg)}
+.copy-btn.err{background:transparent;border-color:#F87171;color:#F87171}
+.empty{margin:24px 0;padding:26px 16px;text-align:center;color:var(--muted);font-size:13.5px;background:var(--card);border:1px dashed var(--border);border-radius:14px}
+.page-foot{margin:36px 0 0;padding:16px 0 0;border-top:1px solid var(--border);color:var(--muted);font-size:12px;line-height:1.8;text-align:center}
+
+</style>
+</head>
+<body>
+<header class="hero"><div class="wrap"><span class="chip">13 个分组 · 43 条指令</span><h1><span class="hl">FFmpeg</span> 指令集大全</h1><p class="sub">点「复制」复制命令 · 输出目录 <code>/sdcard/Download/ffmpeg-gui/</code></p></div></header>
+<div class="wrap">
+<div class="toolbar"><input id="q" class="search" type="search" placeholder="搜索指令、说明或命令…" aria-label="搜索指令" autocomplete="off" autocapitalize="none" spellcheck="false"><span id="count" class="count">43 条指令</span></div>
+<main id="list">
+<section class="group">
+<h2>查看信息<span class="group-count">2</span></h2>
+<article class="card" data-search="查看信息 全部属性信息 完整列出时长/码率/编解码/分辨率/元数据 ffmpeg -hide_banner -i 输入.mp4"><div class="card-head"><h3 class="name">全部属性信息</h3><button type="button" class="copy-btn" data-label="复制" aria-label="复制命令：全部属性信息">复制</button></div><p class="desc">完整列出时长/码率/编解码/分辨率/元数据</p><pre><code>ffmpeg -hide_banner -i 输入.mp4</code></pre></article>
+<article class="card" data-search="查看信息 支持的编码器 列出本机 ffmpeg 可用的所有编码器 ffmpeg -hide_banner -encoders"><div class="card-head"><h3 class="name">支持的编码器</h3><button type="button" class="copy-btn" data-label="复制" aria-label="复制命令：支持的编码器">复制</button></div><p class="desc">列出本机 ffmpeg 可用的所有编码器</p><pre><code>ffmpeg -hide_banner -encoders</code></pre></article>
+</section>
+<section class="group">
+<h2>B 站缓存合成<span class="group-count">2</span></h2>
+<article class="card" data-search="b 站缓存合成 m4s 视频 + 音频合成 mp4 把 video.m4s 和 audio.m4s 合成为完整视频，秒级完成 ffmpeg -y -i 视频.m4s -i 音频.m4s -c copy /sdcard/download/ffmpeg-gui/b站合成.mp4"><div class="card-head"><h3 class="name">m4s 视频 + 音频合成 MP4</h3><button type="button" class="copy-btn" data-label="复制" aria-label="复制命令：m4s 视频 + 音频合成 MP4">复制</button></div><p class="desc">把 video.m4s 和 audio.m4s 合成为完整视频，秒级完成</p><pre><code>ffmpeg -y -i 视频.m4s -i 音频.m4s -c copy /sdcard/Download/ffmpeg-gui/B站合成.mp4</code></pre></article>
+<article class="card" data-search="b 站缓存合成 只提音频 mp3 从 m4s 音频文件直接转 mp3 ffmpeg -y -i 音频.m4s -vn -c:a libmp3lame -b:a 128k /sdcard/download/ffmpeg-gui/音频.mp3"><div class="card-head"><h3 class="name">只提音频 MP3</h3><button type="button" class="copy-btn" data-label="复制" aria-label="复制命令：只提音频 MP3">复制</button></div><p class="desc">从 m4s 音频文件直接转 mp3</p><pre><code>ffmpeg -y -i 音频.m4s -vn -c:a libmp3lame -b:a 128k /sdcard/Download/ffmpeg-gui/音频.mp3</code></pre></article>
+</section>
+<section class="group">
+<h2>格式转换<span class="group-count">4</span></h2>
+<article class="card" data-search="格式转换 mp4 → mkv 换容器不重编码，秒级完成 ffmpeg -y -i 输入.mp4 -c copy /sdcard/download/ffmpeg-gui/output.mkv"><div class="card-head"><h3 class="name">MP4 → MKV</h3><button type="button" class="copy-btn" data-label="复制" aria-label="复制命令：MP4 → MKV">复制</button></div><p class="desc">换容器不重编码，秒级完成</p><pre><code>ffmpeg -y -i 输入.mp4 -c copy /sdcard/Download/ffmpeg-gui/output.mkv</code></pre></article>
+<article class="card" data-search="格式转换 mkv → mp4 重编码为 h.264，兼容性最好 ffmpeg -y -i 输入.mp4 -c:v libx264 -crf 23 -c:a aac -b:a 128k /sdcard/download/ffmpeg-gui/output.mp4"><div class="card-head"><h3 class="name">MKV → MP4</h3><button type="button" class="copy-btn" data-label="复制" aria-label="复制命令：MKV → MP4">复制</button></div><p class="desc">重编码为 H.264，兼容性最好</p><pre><code>ffmpeg -y -i 输入.mp4 -c:v libx264 -crf 23 -c:a aac -b:a 128k /sdcard/Download/ffmpeg-gui/output.mp4</code></pre></article>
+<article class="card" data-search="格式转换 转 webm vp9 + opus 编码 ffmpeg -y -i 输入.mp4 -c:v libvpx-vp9 -crf 32 -b:v 0 -c:a libopus /sdcard/download/ffmpeg-gui/output.webm"><div class="card-head"><h3 class="name">转 WebM</h3><button type="button" class="copy-btn" data-label="复制" aria-label="复制命令：转 WebM">复制</button></div><p class="desc">VP9 + Opus 编码</p><pre><code>ffmpeg -y -i 输入.mp4 -c:v libvpx-vp9 -crf 32 -b:v 0 -c:a libopus /sdcard/Download/ffmpeg-gui/output.webm</code></pre></article>
+<article class="card" data-search="格式转换 av1 转 h.264 b 站 av1 视频转兼容性最好的 h.264 ffmpeg -y -i 输入.mp4 -c:v libx264 -crf 23 -preset medium -c:a copy /sdcard/download/ffmpeg-gui/output_h264.mp4"><div class="card-head"><h3 class="name">AV1 转 H.264</h3><button type="button" class="copy-btn" data-label="复制" aria-label="复制命令：AV1 转 H.264">复制</button></div><p class="desc">B 站 AV1 视频转兼容性最好的 H.264</p><pre><code>ffmpeg -y -i 输入.mp4 -c:v libx264 -crf 23 -preset medium -c:a copy /sdcard/Download/ffmpeg-gui/output_h264.mp4</code></pre></article>
+</section>
+<section class="group">
+<h2>提取音频<span class="group-count">4</span></h2>
+<article class="card" data-search="提取音频 提 mp3（192k）  ffmpeg -y -i 输入.mp4 -vn -c:a libmp3lame -b:a 192k /sdcard/download/ffmpeg-gui/audio.mp3"><div class="card-head"><h3 class="name">提 MP3（192k）</h3><button type="button" class="copy-btn" data-label="复制" aria-label="复制命令：提 MP3（192k）">复制</button></div><pre><code>ffmpeg -y -i 输入.mp4 -vn -c:a libmp3lame -b:a 192k /sdcard/Download/ffmpeg-gui/audio.mp3</code></pre></article>
+<article class="card" data-search="提取音频 提 aac（无损复制） 不重编码，秒级完成 ffmpeg -y -i 输入.mp4 -vn -c:a copy /sdcard/download/ffmpeg-gui/audio.m4a"><div class="card-head"><h3 class="name">提 AAC（无损复制）</h3><button type="button" class="copy-btn" data-label="复制" aria-label="复制命令：提 AAC（无损复制）">复制</button></div><p class="desc">不重编码，秒级完成</p><pre><code>ffmpeg -y -i 输入.mp4 -vn -c:a copy /sdcard/Download/ffmpeg-gui/audio.m4a</code></pre></article>
+<article class="card" data-search="提取音频 提 flac（无损）  ffmpeg -y -i 输入.mp4 -vn -c:a flac /sdcard/download/ffmpeg-gui/audio.flac"><div class="card-head"><h3 class="name">提 FLAC（无损）</h3><button type="button" class="copy-btn" data-label="复制" aria-label="复制命令：提 FLAC（无损）">复制</button></div><pre><code>ffmpeg -y -i 输入.mp4 -vn -c:a flac /sdcard/Download/ffmpeg-gui/audio.flac</code></pre></article>
+<article class="card" data-search="提取音频 提 ogg（vorbis）  ffmpeg -y -i 输入.mp4 -vn -c:a libvorbis -q:a 5 /sdcard/download/ffmpeg-gui/audio.ogg"><div class="card-head"><h3 class="name">提 OGG（Vorbis）</h3><button type="button" class="copy-btn" data-label="复制" aria-label="复制命令：提 OGG（Vorbis）">复制</button></div><pre><code>ffmpeg -y -i 输入.mp4 -vn -c:a libvorbis -q:a 5 /sdcard/Download/ffmpeg-gui/audio.ogg</code></pre></article>
+</section>
+<section class="group">
+<h2>压缩视频<span class="group-count">3</span></h2>
+<article class="card" data-search="压缩视频 均衡压缩（crf 28） 压缩率与画质平衡 ffmpeg -y -i 输入.mp4 -c:v libx264 -crf 28 -preset fast -c:a aac -b:a 96k /sdcard/download/ffmpeg-gui/compress.mp4"><div class="card-head"><h3 class="name">均衡压缩（CRF 28）</h3><button type="button" class="copy-btn" data-label="复制" aria-label="复制命令：均衡压缩（CRF 28）">复制</button></div><p class="desc">压缩率与画质平衡</p><pre><code>ffmpeg -y -i 输入.mp4 -c:v libx264 -crf 28 -preset fast -c:a aac -b:a 96k /sdcard/Download/ffmpeg-gui/compress.mp4</code></pre></article>
+<article class="card" data-search="压缩视频 压到 720p 缩小分辨率省流量 ffmpeg -y -i 输入.mp4 -vf scale=-2:720 -c:v libx264 -crf 28 -c:a aac -b:a 96k /sdcard/download/ffmpeg-gui/720p.mp4"><div class="card-head"><h3 class="name">压到 720p</h3><button type="button" class="copy-btn" data-label="复制" aria-label="复制命令：压到 720p">复制</button></div><p class="desc">缩小分辨率省流量</p><pre><code>ffmpeg -y -i 输入.mp4 -vf scale=-2:720 -c:v libx264 -crf 28 -c:a aac -b:a 96k /sdcard/Download/ffmpeg-gui/720p.mp4</code></pre></article>
+<article class="card" data-search="压缩视频 压到 480p 大幅减小体积 ffmpeg -y -i 输入.mp4 -vf scale=-2:480 -c:v libx264 -crf 30 -c:a aac -b:a 64k /sdcard/download/ffmpeg-gui/480p.mp4"><div class="card-head"><h3 class="name">压到 480p</h3><button type="button" class="copy-btn" data-label="复制" aria-label="复制命令：压到 480p">复制</button></div><p class="desc">大幅减小体积</p><pre><code>ffmpeg -y -i 输入.mp4 -vf scale=-2:480 -c:v libx264 -crf 30 -c:a aac -b:a 64k /sdcard/Download/ffmpeg-gui/480p.mp4</code></pre></article>
+</section>
+<section class="group">
+<h2>剪辑截取<span class="group-count">2</span></h2>
+<article class="card" data-search="剪辑截取 快速截取（从 0:10 截 30 秒） 流复制，秒级完成 ffmpeg -y -ss 00:00:10 -i 输入.mp4 -t 30 -c copy /sdcard/download/ffmpeg-gui/clip.mp4"><div class="card-head"><h3 class="name">快速截取（从 0:10 截 30 秒）</h3><button type="button" class="copy-btn" data-label="复制" aria-label="复制命令：快速截取（从 0:10 截 30 秒）">复制</button></div><p class="desc">流复制，秒级完成</p><pre><code>ffmpeg -y -ss 00:00:10 -i 输入.mp4 -t 30 -c copy /sdcard/Download/ffmpeg-gui/clip.mp4</code></pre></article>
+<article class="card" data-search="剪辑截取 精确截取（重编码） 时间点精确，画质略有损失 ffmpeg -y -i 输入.mp4 -ss 00:00:10 -t 30 -c:v libx264 -crf 23 -c:a aac /sdcard/download/ffmpeg-gui/clip.mp4"><div class="card-head"><h3 class="name">精确截取（重编码）</h3><button type="button" class="copy-btn" data-label="复制" aria-label="复制命令：精确截取（重编码）">复制</button></div><p class="desc">时间点精确，画质略有损失</p><pre><code>ffmpeg -y -i 输入.mp4 -ss 00:00:10 -t 30 -c:v libx264 -crf 23 -c:a aac /sdcard/Download/ffmpeg-gui/clip.mp4</code></pre></article>
+</section>
+<section class="group">
+<h2>截图 / 图片<span class="group-count">4</span></h2>
+<article class="card" data-search="截图 / 图片 截取第 5 秒画面  ffmpeg -y -ss 5 -i 输入.mp4 -frames:v 1 /sdcard/download/ffmpeg-gui/snap.jpg"><div class="card-head"><h3 class="name">截取第 5 秒画面</h3><button type="button" class="copy-btn" data-label="复制" aria-label="复制命令：截取第 5 秒画面">复制</button></div><pre><code>ffmpeg -y -ss 5 -i 输入.mp4 -frames:v 1 /sdcard/Download/ffmpeg-gui/snap.jpg</code></pre></article>
+<article class="card" data-search="截图 / 图片 每秒截一帧 输出 图001.jpg 图002.jpg … ffmpeg -y -i 输入.mp4 -vf fps=1 图%03d.jpg"><div class="card-head"><h3 class="name">每秒截一帧</h3><button type="button" class="copy-btn" data-label="复制" aria-label="复制命令：每秒截一帧">复制</button></div><p class="desc">输出 图001.jpg 图002.jpg …</p><pre><code>ffmpeg -y -i 输入.mp4 -vf fps=1 图%03d.jpg</code></pre></article>
+<article class="card" data-search="截图 / 图片 图片缩放  ffmpeg -y -i 输入.mp4 -vf scale=1080:-2 -q:v 3 /sdcard/download/ffmpeg-gui/small.jpg"><div class="card-head"><h3 class="name">图片缩放</h3><button type="button" class="copy-btn" data-label="复制" aria-label="复制命令：图片缩放">复制</button></div><pre><code>ffmpeg -y -i 输入.mp4 -vf scale=1080:-2 -q:v 3 /sdcard/Download/ffmpeg-gui/small.jpg</code></pre></article>
+<article class="card" data-search="截图 / 图片 图片转 png  ffmpeg -y -i 输入.mp4 /sdcard/download/ffmpeg-gui/photo.png"><div class="card-head"><h3 class="name">图片转 PNG</h3><button type="button" class="copy-btn" data-label="复制" aria-label="复制命令：图片转 PNG">复制</button></div><pre><code>ffmpeg -y -i 输入.mp4 /sdcard/Download/ffmpeg-gui/photo.png</code></pre></article>
+</section>
+<section class="group">
+<h2>动图 GIF<span class="group-count">2</span></h2>
+<article class="card" data-search="动图 gif 视频转 gif（高质量） 调色板优化，画质好体积小 ffmpeg -y -i 输入.mp4 -vf fps=12,scale=480:-1:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse /sdcard/download/ffmpeg-gui/anim.gif"><div class="card-head"><h3 class="name">视频转 GIF（高质量）</h3><button type="button" class="copy-btn" data-label="复制" aria-label="复制命令：视频转 GIF（高质量）">复制</button></div><p class="desc">调色板优化，画质好体积小</p><pre><code>ffmpeg -y -i 输入.mp4 -vf fps=12,scale=480:-1:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse /sdcard/Download/ffmpeg-gui/anim.gif</code></pre></article>
+<article class="card" data-search="动图 gif gif 转 mp4  ffmpeg -y -i 输入.mp4 -movflags faststart -pix_fmt yuv420p /sdcard/download/ffmpeg-gui/anim.mp4"><div class="card-head"><h3 class="name">GIF 转 MP4</h3><button type="button" class="copy-btn" data-label="复制" aria-label="复制命令：GIF 转 MP4">复制</button></div><pre><code>ffmpeg -y -i 输入.mp4 -movflags faststart -pix_fmt yuv420p /sdcard/Download/ffmpeg-gui/anim.mp4</code></pre></article>
+</section>
+<section class="group">
+<h2>音频处理<span class="group-count">4</span></h2>
+<article class="card" data-search="音频处理 音量放大 2 倍  ffmpeg -y -i 输入.mp4 -af volume=2.0 /sdcard/download/ffmpeg-gui/loud.mp3"><div class="card-head"><h3 class="name">音量放大 2 倍</h3><button type="button" class="copy-btn" data-label="复制" aria-label="复制命令：音量放大 2 倍">复制</button></div><pre><code>ffmpeg -y -i 输入.mp4 -af volume=2.0 /sdcard/Download/ffmpeg-gui/loud.mp3</code></pre></article>
+<article class="card" data-search="音频处理 变速 1.5 倍（音调会变）  ffmpeg -y -i 输入.mp4 -af atempo=1.5 /sdcard/download/ffmpeg-gui/fast.mp3"><div class="card-head"><h3 class="name">变速 1.5 倍（音调会变）</h3><button type="button" class="copy-btn" data-label="复制" aria-label="复制命令：变速 1.5 倍（音调会变）">复制</button></div><pre><code>ffmpeg -y -i 输入.mp4 -af atempo=1.5 /sdcard/Download/ffmpeg-gui/fast.mp3</code></pre></article>
+<article class="card" data-search="音频处理 音量标准化（播客） 响度统一到 -16 lufs ffmpeg -y -i 输入.mp4 -af loudnorm=i=-16:tp=-1.5:lra=11 /sdcard/download/ffmpeg-gui/norm.mp3"><div class="card-head"><h3 class="name">音量标准化（播客）</h3><button type="button" class="copy-btn" data-label="复制" aria-label="复制命令：音量标准化（播客）">复制</button></div><p class="desc">响度统一到 -16 LUFS</p><pre><code>ffmpeg -y -i 输入.mp4 -af loudnorm=I=-16:TP=-1.5:LRA=11 /sdcard/Download/ffmpeg-gui/norm.mp3</code></pre></article>
+<article class="card" data-search="音频处理 截取音频前 30 秒  ffmpeg -y -i 输入.mp4 -t 30 -c copy /sdcard/download/ffmpeg-gui/clip.mp3"><div class="card-head"><h3 class="name">截取音频前 30 秒</h3><button type="button" class="copy-btn" data-label="复制" aria-label="复制命令：截取音频前 30 秒">复制</button></div><pre><code>ffmpeg -y -i 输入.mp4 -t 30 -c copy /sdcard/Download/ffmpeg-gui/clip.mp3</code></pre></article>
+</section>
+<section class="group">
+<h2>拼接 / 合成<span class="group-count">4</span></h2>
+<article class="card" data-search="拼接 / 合成 多视频拼接 同编码同分辨率才能用 -c copy；gui 视频拼接按钮更方便 printf &quot;file &#x27;v1.mp4&#x27;\nfile &#x27;v2.mp4&#x27;\n&quot; &gt; list.txt &amp;&amp; ffmpeg -y -f concat -safe 0 -i list.txt -c copy 拼接.mp4"><div class="card-head"><h3 class="name">多视频拼接</h3><button type="button" class="copy-btn" data-label="复制" aria-label="复制命令：多视频拼接">复制</button></div><p class="desc">同编码同分辨率才能用 -c copy；GUI 视频拼接按钮更方便</p><pre><code>printf "file 'v1.mp4'\nfile 'v2.mp4'\n" &gt; list.txt &amp;&amp; ffmpeg -y -f concat -safe 0 -i list.txt -c copy 拼接.mp4</code></pre></article>
+<article class="card" data-search="拼接 / 合成 给视频加背景音（替换原音轨）  ffmpeg -y -i 视频.mp4 -i 音乐.mp3 -map 0:v -map 1:a -shortest -c:v copy -c:a aac /sdcard/download/ffmpeg-gui/配乐.mp4"><div class="card-head"><h3 class="name">给视频加背景音（替换原音轨）</h3><button type="button" class="copy-btn" data-label="复制" aria-label="复制命令：给视频加背景音（替换原音轨）">复制</button></div><pre><code>ffmpeg -y -i 视频.mp4 -i 音乐.mp3 -map 0:v -map 1:a -shortest -c:v copy -c:a aac /sdcard/Download/ffmpeg-gui/配乐.mp4</code></pre></article>
+<article class="card" data-search="拼接 / 合成 混音（原声+背景音乐） 背景音乐音量压到 0.3 ffmpeg -y -i 视频.mp4 -i 音乐.mp3 -filter_complex &quot;[0:a]volume=1.0[a0];[1:a]volume=0.3[a1];[a0][a1]amix=inputs=2:duration=first&quot; -map 0:v -map &quot;[a]&quot; -c:v copy -c:a aac /sdcard/download/ffmpeg-gui/混音.mp4"><div class="card-head"><h3 class="name">混音（原声+背景音乐）</h3><button type="button" class="copy-btn" data-label="复制" aria-label="复制命令：混音（原声+背景音乐）">复制</button></div><p class="desc">背景音乐音量压到 0.3</p><pre><code>ffmpeg -y -i 视频.mp4 -i 音乐.mp3 -filter_complex "[0:a]volume=1.0[a0];[1:a]volume=0.3[a1];[a0][a1]amix=inputs=2:duration=first" -map 0:v -map "[a]" -c:v copy -c:a aac /sdcard/Download/ffmpeg-gui/混音.mp4</code></pre></article>
+<article class="card" data-search="拼接 / 合成 音频延迟 2 秒  ffmpeg -y -i 视频.mp4 -itsoffset 2 -i 视频.mp4 -map 0:v -map 1:a -c copy /sdcard/download/ffmpeg-gui/延迟.mp4"><div class="card-head"><h3 class="name">音频延迟 2 秒</h3><button type="button" class="copy-btn" data-label="复制" aria-label="复制命令：音频延迟 2 秒">复制</button></div><pre><code>ffmpeg -y -i 视频.mp4 -itsoffset 2 -i 视频.mp4 -map 0:v -map 1:a -c copy /sdcard/Download/ffmpeg-gui/延迟.mp4</code></pre></article>
+</section>
+<section class="group">
+<h2>画面处理<span class="group-count">6</span></h2>
+<article class="card" data-search="画面处理 缩放（宽 1280）  ffmpeg -y -i 输入.mp4 -vf scale=1280:-2 /sdcard/download/ffmpeg-gui/scale.mp4"><div class="card-head"><h3 class="name">缩放（宽 1280）</h3><button type="button" class="copy-btn" data-label="复制" aria-label="复制命令：缩放（宽 1280）">复制</button></div><pre><code>ffmpeg -y -i 输入.mp4 -vf scale=1280:-2 /sdcard/Download/ffmpeg-gui/scale.mp4</code></pre></article>
+<article class="card" data-search="画面处理 裁剪（100,50 起 640x480）  ffmpeg -y -i 输入.mp4 -vf crop=640:480:100:50 /sdcard/download/ffmpeg-gui/crop.mp4"><div class="card-head"><h3 class="name">裁剪（100,50 起 640x480）</h3><button type="button" class="copy-btn" data-label="复制" aria-label="复制命令：裁剪（100,50 起 640x480）">复制</button></div><pre><code>ffmpeg -y -i 输入.mp4 -vf crop=640:480:100:50 /sdcard/Download/ffmpeg-gui/crop.mp4</code></pre></article>
+<article class="card" data-search="画面处理 旋转 90 度 transpose=1 顺时针，2 逆时针 ffmpeg -y -i 输入.mp4 -vf transpose=1 /sdcard/download/ffmpeg-gui/rot.mp4"><div class="card-head"><h3 class="name">旋转 90 度</h3><button type="button" class="copy-btn" data-label="复制" aria-label="复制命令：旋转 90 度">复制</button></div><p class="desc">transpose=1 顺时针，2 逆时针</p><pre><code>ffmpeg -y -i 输入.mp4 -vf transpose=1 /sdcard/Download/ffmpeg-gui/rot.mp4</code></pre></article>
+<article class="card" data-search="画面处理 左右镜像  ffmpeg -y -i 输入.mp4 -vf hflip /sdcard/download/ffmpeg-gui/flip.mp4"><div class="card-head"><h3 class="name">左右镜像</h3><button type="button" class="copy-btn" data-label="复制" aria-label="复制命令：左右镜像">复制</button></div><pre><code>ffmpeg -y -i 输入.mp4 -vf hflip /sdcard/Download/ffmpeg-gui/flip.mp4</code></pre></article>
+<article class="card" data-search="画面处理 帧率改为 30  ffmpeg -y -i 输入.mp4 -r 30 /sdcard/download/ffmpeg-gui/30fps.mp4"><div class="card-head"><h3 class="name">帧率改为 30</h3><button type="button" class="copy-btn" data-label="复制" aria-label="复制命令：帧率改为 30">复制</button></div><pre><code>ffmpeg -y -i 输入.mp4 -r 30 /sdcard/Download/ffmpeg-gui/30fps.mp4</code></pre></article>
+<article class="card" data-search="画面处理 加黑边到 1080x1920 竖屏  ffmpeg -y -i 输入.mp4 -vf pad=1080:1920:(ow-iw)/2:(oh-ih)/2:black /sdcard/download/ffmpeg-gui/pad.mp4"><div class="card-head"><h3 class="name">加黑边到 1080x1920 竖屏</h3><button type="button" class="copy-btn" data-label="复制" aria-label="复制命令：加黑边到 1080x1920 竖屏">复制</button></div><pre><code>ffmpeg -y -i 输入.mp4 -vf pad=1080:1920:(ow-iw)/2:(oh-ih)/2:black /sdcard/Download/ffmpeg-gui/pad.mp4</code></pre></article>
+</section>
+<section class="group">
+<h2>批量处理（sh 循环）<span class="group-count">2</span></h2>
+<article class="card" data-search="批量处理（sh 循环） 批量转 mp3 把某文件夹里的 mp4 全部转 mp3，改路径即可 for f in /sdcard/xxx/*.mp4; do ffmpeg -y -i &quot;$f&quot; -vn -c:a libmp3lame -b:a 192k &quot;${f%.mp4}.mp3&quot;; done"><div class="card-head"><h3 class="name">批量转 MP3</h3><button type="button" class="copy-btn" data-label="复制" aria-label="复制命令：批量转 MP3">复制</button></div><p class="desc">把某文件夹里的 mp4 全部转 mp3，改路径即可</p><pre><code>for f in /sdcard/XXX/*.mp4; do ffmpeg -y -i "$f" -vn -c:a libmp3lame -b:a 192k "${f%.mp4}.mp3"; done</code></pre></article>
+<article class="card" data-search="批量处理（sh 循环） 批量压缩 把某文件夹里的视频全部压缩 for f in /sdcard/xxx/*.mp4; do ffmpeg -y -i &quot;$f&quot; -c:v libx264 -crf 28 -preset fast -c:a aac -b:a 96k &quot;/sdcard/download/ffmpeg-gui/small_$(basename &quot;$f&quot;)&quot;; done"><div class="card-head"><h3 class="name">批量压缩</h3><button type="button" class="copy-btn" data-label="复制" aria-label="复制命令：批量压缩">复制</button></div><p class="desc">把某文件夹里的视频全部压缩</p><pre><code>for f in /sdcard/XXX/*.mp4; do ffmpeg -y -i "$f" -c:v libx264 -crf 28 -preset fast -c:a aac -b:a 96k "/sdcard/Download/ffmpeg-gui/small_$(basename "$f")"; done</code></pre></article>
+</section>
+<section class="group">
+<h2>实用技巧<span class="group-count">4</span></h2>
+<article class="card" data-search="实用技巧 网络优化（faststart） 把索引挪到文件头，网页秒开 ffmpeg -y -i 输入.mp4 -c copy -movflags +faststart /sdcard/download/ffmpeg-gui/web.mp4"><div class="card-head"><h3 class="name">网络优化（faststart）</h3><button type="button" class="copy-btn" data-label="复制" aria-label="复制命令：网络优化（faststart）">复制</button></div><p class="desc">把索引挪到文件头，网页秒开</p><pre><code>ffmpeg -y -i 输入.mp4 -c copy -movflags +faststart /sdcard/Download/ffmpeg-gui/web.mp4</code></pre></article>
+<article class="card" data-search="实用技巧 只出视频不要音频  ffmpeg -y -i 输入.mp4 -an -c:v copy /sdcard/download/ffmpeg-gui/video_only.mp4"><div class="card-head"><h3 class="name">只出视频不要音频</h3><button type="button" class="copy-btn" data-label="复制" aria-label="复制命令：只出视频不要音频">复制</button></div><pre><code>ffmpeg -y -i 输入.mp4 -an -c:v copy /sdcard/Download/ffmpeg-gui/video_only.mp4</code></pre></article>
+<article class="card" data-search="实用技巧 只出音频不要视频  ffmpeg -y -i 输入.mp4 -vn -c:a copy /sdcard/download/ffmpeg-gui/audio_only.m4a"><div class="card-head"><h3 class="name">只出音频不要视频</h3><button type="button" class="copy-btn" data-label="复制" aria-label="复制命令：只出音频不要视频">复制</button></div><pre><code>ffmpeg -y -i 输入.mp4 -vn -c:a copy /sdcard/Download/ffmpeg-gui/audio_only.m4a</code></pre></article>
+<article class="card" data-search="实用技巧 试转前 10 秒 验证参数，避免白转大文件 ffmpeg -y -ss 0 -t 10 -i 输入.mp4 -c:v libx264 -crf 28 /sdcard/download/ffmpeg-gui/test10.mp4"><div class="card-head"><h3 class="name">试转前 10 秒</h3><button type="button" class="copy-btn" data-label="复制" aria-label="复制命令：试转前 10 秒">复制</button></div><p class="desc">验证参数，避免白转大文件</p><pre><code>ffmpeg -y -ss 0 -t 10 -i 输入.mp4 -c:v libx264 -crf 28 /sdcard/Download/ffmpeg-gui/test10.mp4</code></pre></article>
+</section>
+<div id="empty" class="empty" hidden>没有匹配的指令，换个关键词试试</div>
+</main>
+<footer class="page-foot">命令中的「输入.mp4」为示例占位，复制后改成实际文件名即可。</footer>
+</div>
+<script>
+
+(function () {
+  'use strict';
+
+  function fallbackCopy(text) {
+    var ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.top = '-1000px';
+    ta.style.left = '-1000px';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    ta.setSelectionRange(0, text.length);
+    var ok = false;
+    try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+    document.body.removeChild(ta);
+    return ok;
+  }
+
+  function copyText(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      return navigator.clipboard.writeText(text).then(function () { return true; })
+        .catch(function () { return fallbackCopy(text); });
+    }
+    return Promise.resolve(fallbackCopy(text));
+  }
+
+  function flash(btn, ok) {
+    var label = btn.getAttribute('data-label') || '复制';
+    if (btn._timer) { clearTimeout(btn._timer); }
+    btn.textContent = ok ? '已复制' : '复制失败';
+    btn.classList.toggle('done', ok);
+    btn.classList.toggle('err', !ok);
+    btn._timer = setTimeout(function () {
+      btn.textContent = label;
+      btn.classList.remove('done', 'err');
+      btn._timer = null;
+    }, 1600);
+  }
+
+  var input = document.getElementById('q');
+  var countEl = document.getElementById('count');
+  var emptyEl = document.getElementById('empty');
+  var cards = Array.prototype.slice.call(document.querySelectorAll('.card'));
+  var groups = Array.prototype.slice.call(document.querySelectorAll('.group'));
+  var total = cards.length;
+
+  function applyFilter() {
+    var terms = (input.value || '').toLowerCase().split(/\s+/).filter(function (t) { return t; });
+    var shown = 0;
+    cards.forEach(function (card) {
+      var hay = card.getAttribute('data-search') || '';
+      var hit = true;
+      for (var i = 0; i < terms.length; i++) {
+        if (hay.indexOf(terms[i]) === -1) { hit = false; break; }
+      }
+      card.hidden = !hit;
+      if (hit) { shown++; }
+    });
+    groups.forEach(function (group) {
+      group.hidden = !group.querySelector('.card:not([hidden])');
+    });
+    countEl.textContent = terms.length ? ('匹配 ' + shown + ' / ' + total) : (total + ' 条指令');
+    emptyEl.hidden = shown !== 0;
+  }
+
+  input.addEventListener('input', applyFilter);
+  input.addEventListener('search', applyFilter);
+  input.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') { input.value = ''; applyFilter(); }
+  });
+
+  Array.prototype.forEach.call(document.querySelectorAll('.copy-btn'), function (btn) {
+    btn.addEventListener('click', function () {
+      var card = btn.closest('.card');
+      var code = card ? card.querySelector('pre code') : null;
+      if (!code) { flash(btn, false); return; }
+      copyText(code.textContent.replace(/\s+$/, '')).then(function (ok) { flash(btn, ok); });
+    });
+  });
+
+  applyFilter();
+})();
+
+</script>
+</body>
+</html>

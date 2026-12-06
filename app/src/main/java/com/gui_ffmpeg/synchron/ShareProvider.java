@@ -1,4 +1,4 @@
-package com.dsh.ffmpegui;
+package com.gui_ffmpeg.synchron;
 
 import android.content.ContentProvider;
 import android.content.ContentValues;
@@ -18,7 +18,7 @@ import java.util.Locale;
  */
 public class ShareProvider extends ContentProvider {
 
-    public static final String AUTHORITY = "com.dsh.ffmpegui.files";
+    public static final String AUTHORITY = "com.gui_ffmpeg.synchron.files";
     private static final String BASE_DIR = "/sdcard/Download/ffmpeg-gui";
 
     @Override
@@ -26,7 +26,7 @@ public class ShareProvider extends ContentProvider {
         return true;
     }
 
-    /** 把 content://com.dsh.ffmpegui.files/<相对路径> 映射回真实文件 */
+    /** 把 content://com.gui_ffmpeg.synchron.files/<相对路径> 映射回真实文件 */
     private static File fileFor(Uri uri) {
         String p = uri.getPath();
         if (p == null || p.length() <= 1) {

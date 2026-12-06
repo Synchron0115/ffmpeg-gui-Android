@@ -1,6 +1,7 @@
 # FFmpeg GUI（Android）
 
 [![Release](https://img.shields.io/github/v/release/TXH0731/ffmpeg-gui-Android?label=release)](https://github.com/TXH0731/ffmpeg-gui-Android/releases)
+[![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Android%208.0%2B%20(arm64)-green)](#注意)
 
 ## 做数码小白也能用的小工具
@@ -19,8 +20,9 @@
    - 「转GIF」「截图」→ 做表情包、封面
    - 「试转10秒」→ 先剪 10 秒看看效果，不浪费时间
    - 「B站合成」→ 把分开的音轨和视频合成一个 MP4
-   - 「视频拼接」「加背景音」→ 先点「选择文件夹」再点按钮
-   - 「批量处理」→ 一个文件夹里的文件一次转完
+   - 「视频拼接」→ 一次多选几个片段，按选择顺序拼成一条
+   - 「加背景音」→ 先选视频（成品时长以视频为准），再选音乐，音乐不够长会自动循环
+   - 「批量处理」→ 先点「选择文件夹」，一个文件夹里的文件一次转完
 4. **拿**：转完会弹提示，点「分享文件」发给别人，或点「打开输出文件夹」直接进目录。
 
 成品统一在 `/storage/emulated/0/Download/ffmpeg-gui/`，用手机自带的「文件管理 → 下载」也能找到。
@@ -32,6 +34,9 @@
 - **出错要反馈**：「帮助与反馈」→ 采集调试信息 → 复现一次问题 → 结束采集 → 打包调试信息与问题，
   把生成的 zip 分享出来就行（文件名和路径已自动译成英文，方便排查）。
 - 免费、无广告、离线可用（只有分享和下载更新需要联网）。
+- **换外观**：点右下「更多 → 深色模式」，可选深色 / 浅色 / 跟随系统。
+- **反馈问题**：点「更多 → 日志与反馈 → 打包调试信息与问题」，打包完成后点「直接反馈」，
+  会自动带上调试包与设备信息、直接发到作者邮箱；也可以直接发邮件到 `2456562791@qq.com`。
 
 ## 项目简介
 
@@ -46,7 +51,7 @@ App 自身无需 root，转码由内置二进制在应用私有目录执行。
 ## 下载
 
 各版本 APK、源码包与 SHA256 校验文件见 [Releases](https://github.com/TXH0731/ffmpeg-gui-Android/releases)，
-最新版：[v2.3](https://github.com/TXH0731/ffmpeg-gui-Android/releases/tag/v2.3)。
+最新版：[v3.1](https://github.com/TXH0731/ffmpeg-gui-Android/releases/tag/v3.1)。旧版本（v1.0–v2.3）已合并为 [legacy-v1.0-v2.3](https://github.com/TXH0731/ffmpeg-gui-Android/releases/tag/legacy-v1.0-v2.3)，**早期版本，不推荐使用**。
 
 ## 版本历史
 
@@ -54,6 +59,8 @@ App 自身无需 root，转码由内置二进制在应用私有目录执行。
 
 | 版本 | 日期 | 内容 |
 |---|---|---|
+| v3.1 | 2026-12-06 | 「更多」三级菜单、深色/浅色/跟随系统外观、关于页（开源许可/邮箱/GitHub）、打包后「直接反馈」邮件、修复 Markdown 表格链接渲染、浅色抽象新图标、HTML 指令集入仓 |
+| v3.0（内部版） | 2026-12-06 | 现代深色 + 青色高光全新 UI（固定深色）、新图标、包名改为 com.gui_ffmpeg.synchron、控制台不再强制滚底、「加背景音」以视频为基底、GPL-3.0 开源合规 |
 | [v2.3](https://github.com/TXH0731/ffmpeg-gui-Android/releases/tag/v2.3) | 2026-12-06 | 「帮助与反馈」（日志分级 / 调试采集 / 一键打包 / 文件分享）、修复打开输出文件夹、属性失败诊断、控制台补刷 |
 | [v2.2](https://github.com/TXH0731/ffmpeg-gui-Android/releases/tag/v2.2) | 2026-12-06 | 深浅色实时响应、属性信息详细中文化、输出提示 + 打开文件夹、命令框加高、Log/属性信息分类 |
 | [v2.1](https://github.com/TXH0731/ffmpeg-gui-Android/releases/tag/v2.1) | 2026-12-06 | 深浅色主题、属性信息 Markdown + 内置阅读器 |
@@ -65,6 +72,11 @@ App 自身无需 root，转码由内置二进制在应用私有目录执行。
 ```
 ffmpeg-gui/
 ├── README.md / CHANGELOG.md
+├── LICENSE / THIRD-PARTY-NOTICES.md   # GPL-3.0 与第三方组件声明
+├── licenses/                  # 各第三方组件许可证全文
+├── docs/ffmpeg-build.md       # 内置 FFmpeg 的构建配置与源码校验值
+├── docs/ffmpeg-cheatsheet.html# FFmpeg 常用命令手册（HTML 版）
+├── docs/ffmpeg-commands.html  # FFmpeg 指令集大全（HTML 版，仅复制）
 ├── checksums/                 # 各版本 APK 与源码包的 SHA256
 ├── settings.gradle / build.gradle / gradle.properties
 └── app/
@@ -78,6 +90,7 @@ ffmpeg-gui/
         │   ├── WebActivity.java   # 指令集 WebView
         │   ├── MdActivity.java    # Markdown 阅读器（v2.1+）
         │   └── ShareProvider.java # 只读文件分享 Provider（v2.3+）
+        └── assets/licenses/     # APK 内自带的许可证与第三方声明（v3.0+）
         └── res/                   # 布局 / 颜色 / 主题 / drawable
 ```
 
@@ -108,6 +121,19 @@ SHA256：`096a799c61bfab505009a0c1e97e23cadfb70adc504d20cbc30042fed4f535a7`
 
 构建方法见 `BUILD_INFO.md`（musl.cc 交叉工具链 + libx264/libmp3lame/libvorbis/zlib/mbedtls 静态链接）。
 
+## 反馈与联系
+
+- **作者邮箱**：`2456562791@qq.com`（[点击发邮件](mailto:2456562791@qq.com)）
+- **App 内反馈**：「更多 → 日志与反馈 → 采集调试信息 → 打包调试信息与问题 → 直接反馈」，
+  自动把调试包 zip 作为附件、附带设备信息与问题模板发到上面的邮箱。
+- **GitHub Issues**：<https://github.com/TXH0731/ffmpeg-gui-Android/issues>
+- 反馈时请尽量说明：机型与系统版本、操作步骤、期望结果与实际结果；有调试包更好。
+
+## 指令集（HTML）
+
+- [FFmpeg 常用命令手册](docs/ffmpeg-cheatsheet.html)：常用场景与命令，代码块一键复制。
+- [FFmpeg 指令集大全](docs/ffmpeg-commands.html)：按场景分组的完整命令清单，仅保留「复制」按钮。
+
 ## 校验
 
 每个 Release 均附带 `ffmpeg-gui-vX.Y.SHA256SUMS`（内容同时收录在仓库 `checksums/` 目录）：
@@ -116,7 +142,19 @@ SHA256：`096a799c61bfab505009a0c1e97e23cadfb70adc504d20cbc30042fed4f535a7`
 sha256sum -c ffmpeg-gui-v2.3.SHA256SUMS
 ```
 
+## 许可证
+
+本项目以 **GPL-3.0** 发布：随 App 分发的 FFmpeg 采用 `--enable-gpl --enable-version3` 构建，
+整体构成 GPLv3 衍生作品，因此源码同样以 GPLv3 提供。
+
+- 许可证全文：[LICENSE](LICENSE)
+- 第三方组件与源码获取方式：[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)
+- 内置 FFmpeg 的构建配置与源码校验值：[docs/ffmpeg-build.md](docs/ffmpeg-build.md)
+- App 内也可离线查看：「更多 → 关于 → 开源许可与第三方声明」
+
 ## 注意
 
+- **包名**：v3.0 起为 `com.gui_ffmpeg.synchron`，与 2.x（`com.dsh.ffmpegui`）是两个应用，
+  可以并存安装；升级到 3.0 后旧版可卸载（设置与日志级别不继承）。
 - `targetSdk = 28`：Android 10+ 要求 targetSdk < 29 的应用才能执行私有目录中的二进制；同时获得传统存储权限，便于直接读写 `/sdcard`。
 - 应用内执行 ffmpeg 不需要 root；如需在 MT 管理器/终端里使用，用 root 运行 `/data/local/tmp/ffmpeg` 或 KernelSU 的 `/data/adb/ksu/bin/ffmpeg`。

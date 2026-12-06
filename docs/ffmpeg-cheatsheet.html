@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0A0E14" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#F4F7FA" media="(prefers-color-scheme: light)">
+<title>FFmpeg 常用命令手册（Android）</title>
+<style>
+
+:root{
+  --bg:#0A0E14;
+  --card:#121A24;
+  --accent:#22D3EE;
+  --text:#E6EEF6;
+  --muted:#93A6B8;
+  --border:#22303F;
+  --code-bg:#0D151E;
+  --code-text:#D7E6F2;
+  --comment:#7A93A8;
+  --accent-soft:rgba(34,211,238,.10);
+  --accent-border:rgba(34,211,238,.30);
+  --shadow:0 10px 28px rgba(0,0,0,.30);
+  --hero-glow:rgba(34,211,238,.14);
+  --bg-blur:rgba(10,14,20,.86);
+}
+@media (prefers-color-scheme: light){
+  :root{
+    --bg:#F4F7FA;
+    --card:#FFFFFF;
+    --accent:#0891B2;
+    --text:#0F172A;
+    --muted:#5B6B7C;
+    --border:#DDE6EE;
+    --code-bg:#F7FAFC;
+    --code-text:#1E293B;
+    --comment:#64748B;
+    --accent-soft:rgba(8,145,178,.08);
+    --accent-border:rgba(8,145,178,.28);
+    --shadow:0 8px 22px rgba(15,23,42,.06);
+    --hero-glow:rgba(8,145,178,.10);
+    --bg-blur:rgba(244,247,250,.88);
+  }
+}
+*,*::before,*::after{box-sizing:border-box}
+html{scroll-behavior:smooth;-webkit-text-size-adjust:100%;color-scheme:dark light}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+body{
+  margin:0;background:var(--bg);color:var(--text);
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Noto Sans SC","PingFang SC","Microsoft YaHei",sans-serif;
+  font-size:15px;line-height:1.75;-webkit-font-smoothing:antialiased;
+}
+.wrap{width:100%;max-width:880px;margin:0 auto;padding:0 16px}
+a{color:var(--accent);text-decoration:none}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}
+.hero{position:relative;overflow:hidden;padding:36px 0 20px}
+.hero::after{content:"";position:absolute;left:-20%;right:-20%;top:-80px;height:260px;background:radial-gradient(55% 100% at 30% 0%,var(--hero-glow),transparent 70%);pointer-events:none}
+.hero .wrap{position:relative;z-index:1}
+.chip{display:inline-flex;align-items:center;gap:6px;font-size:11px;letter-spacing:.08em;color:var(--accent);background:var(--accent-soft);border:1px solid var(--accent-border);padding:3px 10px;border-radius:999px;font-weight:600}
+.hero h1{font-size:clamp(21px,5.6vw,30px);line-height:1.32;margin:14px 0 10px;font-weight:700;letter-spacing:.01em}
+.hero h1 .hl{color:var(--accent)}
+.hero .sub{margin:0;color:var(--muted);font-size:13.5px;line-height:1.7}
+.hero .sub code{font-size:.9em}
+.toc{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:14px 16px 16px;box-shadow:var(--shadow);margin:6px 0 30px}
+.toc-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px}
+.toc-title{font-size:11.5px;letter-spacing:.16em;text-transform:uppercase;color:var(--muted);font-weight:600}
+.toc-count{font-size:11.5px;color:var(--muted)}
+.toc ol{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:1fr;gap:1px}
+@media (min-width:600px){.toc ol{grid-template-columns:1fr 1fr;gap:2px 14px}}
+.toc a{display:block;padding:6px 8px;border-radius:8px;color:var(--text);font-size:13.5px;line-height:1.5;border-left:2px solid transparent;transition:background .15s,color .15s,border-color .15s}
+.toc a:hover{background:var(--accent-soft);color:var(--accent);border-left-color:var(--accent)}
+main{display:block}
+main h2{font-size:19px;line-height:1.4;margin:34px 0 12px;padding-bottom:8px;border-bottom:1px solid var(--border);scroll-margin-top:18px;font-weight:650;letter-spacing:.01em}
+main h2::before{content:"";display:inline-block;width:4px;height:16px;background:var(--accent);border-radius:2px;margin-right:9px;vertical-align:-2px}
+main p{margin:10px 0}
+strong{color:var(--accent);font-weight:600}
+em{color:var(--muted);font-style:italic}
+main code,.hero code{
+  font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
+  font-size:.86em;color:var(--accent);background:var(--accent-soft);
+  border:1px solid var(--accent-border);border-radius:5px;padding:1px 5px;word-break:break-word;
+}
+blockquote{margin:14px 0;padding:10px 14px;background:var(--card);border:1px solid var(--border);border-left:3px solid var(--accent);border-radius:10px;font-size:13.5px;line-height:1.7}
+blockquote p{margin:0}
+hr{border:0;height:1px;background:linear-gradient(90deg,transparent,var(--border) 20%,var(--border) 80%,transparent);margin:26px 0}
+ul,ol{margin:10px 0;padding-left:22px}
+li{margin:4px 0}
+.code-wrap{margin:14px 0;border:1px solid var(--border);border-radius:12px;background:var(--code-bg);overflow:hidden;box-shadow:var(--shadow)}
+.code-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 8px 6px 12px;background:var(--card);border-bottom:1px solid var(--border)}
+.code-lang{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;font-size:10.5px;letter-spacing:.16em;text-transform:uppercase;color:var(--muted)}
+.copy-btn{flex:none;display:inline-flex;align-items:center;justify-content:center;border:1px solid var(--accent-border);background:var(--accent-soft);color:var(--accent);font-family:inherit;font-size:12px;font-weight:600;line-height:1.5;padding:3px 11px;border-radius:7px;cursor:pointer;transition:background .18s,color .18s,border-color .18s,transform .1s;-webkit-tap-highlight-color:transparent}
+.copy-btn:hover{background:var(--accent-border)}
+.copy-btn:active{transform:scale(.97)}
+.copy-btn.done{background:var(--accent);border-color:var(--accent);color:var(--bg)}
+.copy-btn.err{background:transparent;border-color:#F87171;color:#F87171}
+pre{margin:0;padding:12px 14px;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:thin}
+.code-wrap pre code{display:block;white-space:pre;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;font-size:12.5px;line-height:1.7;color:var(--code-text);background:none;border:0;padding:0;border-radius:0}
+.c-comment{color:var(--comment)}
+pre::-webkit-scrollbar{height:6px}
+pre::-webkit-scrollbar-thumb{background:var(--border);border-radius:3px}
+.table-wrap{overflow-x:auto;margin:14px 0;border:1px solid var(--border);border-radius:12px;background:var(--card);box-shadow:var(--shadow)}
+table{width:100%;border-collapse:collapse;font-size:13px;line-height:1.65}
+.table-wrap.wide table{min-width:560px}
+th,td{padding:9px 12px;text-align:left;vertical-align:top;border-bottom:1px solid var(--border)}
+th{color:var(--accent);background:var(--accent-soft);font-weight:600;font-size:12.5px;white-space:nowrap;letter-spacing:.02em}
+tbody tr:last-child td{border-bottom:0}
+td code{white-space:normal;word-break:break-word}
+.page-foot{margin:40px 0 0;padding:16px 0 0;border-top:1px solid var(--border);color:var(--muted);font-size:12px;text-align:center}
+
+</style>
+</head>
+<body>
+<header class="hero"><div class="wrap"><span class="chip">FFmpeg 9.1 · aarch64 musl</span><h1><span class="hl">FFmpeg</span> 常用命令手册（Android）</h1><p class="sub">输出目录：<code>/sdcard/Download/ffmpeg-gui/</code> · 适配 Android / KernelSU root 的 FFmpeg 9.1 静态版</p></div></header>
+<div class="wrap">
+<nav class="toc" aria-label="章节目录"><div class="toc-head"><span class="toc-title">目录</span><span class="toc-count">共 16 节</span></div><ol><li><a href="#sec-0">0. 前置：怎么调用</a></li><li><a href="#sec-1">1. 查看信息</a></li><li><a href="#sec-2">2. B 站缓存合成（m4s + aac → mp4）★常用</a></li><li><a href="#sec-3">3. 格式转换</a></li><li><a href="#sec-4">4. 提取音频</a></li><li><a href="#sec-5">5. 压缩视频（减小体积）</a></li><li><a href="#sec-6">6. 剪辑与截取</a></li><li><a href="#sec-7">7. 截图 / 图片</a></li><li><a href="#sec-8">8. 动图 GIF</a></li><li><a href="#sec-9">9. 音频处理</a></li><li><a href="#sec-10">10. 视频拼接与合成</a></li><li><a href="#sec-11">11. 画面处理</a></li><li><a href="#sec-12">12. 实用技巧</a></li><li><a href="#sec-13">13. 常见报错速查</a></li><li><a href="#sec-14">14. 本机精简集能力清单</a></li><li><a href="#sec-15">附：位置备忘</a></li></ol></nav>
+<main>
+<blockquote><p>环境说明：本手册针对本机已装好的 <strong>FFmpeg 9.1 静态版</strong>（aarch64 musl，11MB 单文件）<br>位置：<code>/data/adb/ksu/bin/ffmpeg</code>（root PATH 内）+ <code>/data/local/tmp/ffmpeg</code>（绝对路径备用）<br>精简集：h264/hevc/vp8/vp9 解码、libx264 编码、aac/mp3/flac/opus/vorbis、mp4/mkv/webm 等封装、27 个常用滤镜、http/https 协议</p></blockquote>
+<hr>
+<h2 id="sec-0">0. 前置：怎么调用</h2>
+<p><strong>方式 A：切 root 后用短命令</strong>（推荐，一次切好一直用）</p>
+<div class="code-wrap"><div class="code-head"><span class="code-lang">sh</span><button type="button" class="copy-btn" data-label="复制" aria-label="复制这段命令">复制</button></div><pre><code>su
+ffmpeg -version</code></pre></div>
+<p><strong>方式 B：每条命令单独交给 root</strong></p>
+<div class="code-wrap"><div class="code-head"><span class="code-lang">sh</span><button type="button" class="copy-btn" data-label="复制" aria-label="复制这段命令">复制</button></div><pre><code>su -c 'ffmpeg -version'</code></pre></div>
+<p><strong>方式 C：绝对路径</strong>（已验证 root shell 可执行）</p>
+<div class="code-wrap"><div class="code-head"><span class="code-lang">sh</span><button type="button" class="copy-btn" data-label="复制" aria-label="复制这段命令">复制</button></div><pre><code>/data/local/tmp/ffmpeg -version</code></pre></div>
+<blockquote><p>⚠️ 普通用户终端（<code>[sdcard]$</code>）跑不了，会报 <code>inaccessible or not found</code>——ffmpeg 在 root 专属目录。必须 <code>su</code>。<br>💡 B 站缓存路径通常在 <code>/sdcard/Android/data/tv.danmaku.bili/download/</code>，普通终端进不去，root 终端可以。<br>💡 路径含空格或中文时，<strong>必须用双引号包住</strong>。<br>💡 加 <code>-y</code> 可以覆盖同名输出文件（否则会问你是否覆盖）；日常建议都带上。</p></blockquote>
+<hr>
+<h2 id="sec-1">1. 查看信息</h2>
+<div class="code-wrap"><div class="code-head"><span class="code-lang">sh</span><button type="button" class="copy-btn" data-label="复制" aria-label="复制这段命令">复制</button></div><pre><code><span class="c-comment"># 版本与编译参数</span>
+ffmpeg -version
+
+<span class="c-comment"># 查看文件/流的详细信息（时长、码率、编码、分辨率）</span>
+ffmpeg -hide_banner -i "输入.mp4"
+
+<span class="c-comment"># 精简版裸看（不输出文件，快速读出所有轨道信息）</span>
+ffprobe -hide_banner "输入.mp4"      # 注：本机未装 ffprobe，用上面那条代替
+
+<span class="c-comment"># 查看支持的所有编码器</span>
+ffmpeg -hide_banner -encoders</code></pre></div>
+<blockquote><p>本机<strong>未安装 ffprobe</strong>，<code>-i 文件</code> 看信息就行（会以 "At least one output file must be specified" 结束，信息在前面的 Input 段）。</p></blockquote>
+<hr>
+<h2 id="sec-2">2. B 站缓存合成（m4s + aac → mp4）★常用</h2>
+<div class="code-wrap"><div class="code-head"><span class="code-lang">sh</span><button type="button" class="copy-btn" data-label="复制" aria-label="复制这段命令">复制</button></div><pre><code><span class="c-comment"># 最常用：视频 + 音频 流复制合成，秒级完成，零损失</span>
+su -c 'ffmpeg -y -i "video.m4s" -i "audio.m4s" -c copy "output.mp4"'
+
+<span class="c-comment"># 指定编码顺序（视频在前音频在后）</span>
+su -c 'ffmpeg -y -i "video.m4s" -i "audio.m4s" -map 0:v -map 1:a -c copy "output.mp4"'
+
+<span class="c-comment"># 转成兼容性最好的 H.264 版（全平台可播，需重新编码，1080p 约 5~15 分钟）</span>
+su -c 'ffmpeg -y -i "output.mp4" -c:v libx264 -crf 23 -preset medium -c:a copy "output_h264.mp4"'
+
+<span class="c-comment"># 只提音频（不合成视频，直接出 mp3）</span>
+su -c 'ffmpeg -y -i "audio.m4s" -vn -c:a libmp3lame -b:a 128k "音频.mp3"'</code></pre></div>
+<blockquote><p>💡 <code>-c copy</code> 是「流复制」：不重新编码，2 小时视频也能 3 秒完成，画质音质零损失。<br>💡 AV1 视频转 H.264 需要真正编码，慢但兼容性最好。</p></blockquote>
+<hr>
+<h2 id="sec-3">3. 格式转换</h2>
+<div class="code-wrap"><div class="code-head"><span class="code-lang">sh</span><button type="button" class="copy-btn" data-label="复制" aria-label="复制这段命令">复制</button></div><pre><code><span class="c-comment"># 视频转 MP4（H.264，兼容性最佳）</span>
+ffmpeg -y -i "输入.mkv" -c:v libx264 -crf 23 -c:a aac -b:a 128k "输出.mp4"
+
+<span class="c-comment"># 视频转 MKV（换容器，流复制）</span>
+ffmpeg -y -i "输入.mp4" -c copy "输出.mkv"
+
+<span class="c-comment"># 视频转 WebM</span>
+ffmpeg -y -i "输入.mp4" -c:v libvpx-vp9 -crf 32 -b:v 0 -c:a libopus "输出.webm"</code></pre></div>
+<hr>
+<h2 id="sec-4">4. 提取音频</h2>
+<div class="code-wrap"><div class="code-head"><span class="code-lang">sh</span><button type="button" class="copy-btn" data-label="复制" aria-label="复制这段命令">复制</button></div><pre><code><span class="c-comment"># 提 MP3</span>
+ffmpeg -y -i "视频.mp4" -vn -c:a libmp3lame -b:a 192k "音频.mp3"
+
+<span class="c-comment"># 提 AAC（原样复制，无损无转码）</span>
+ffmpeg -y -i "视频.mp4" -vn -c:a copy "音频.m4a"
+
+<span class="c-comment"># 提 FLAC（无损）</span>
+ffmpeg -y -i "视频.mp4" -vn -c:a flac "音频.flac"
+
+<span class="c-comment"># 提 OGG (Vorbis)</span>
+ffmpeg -y -i "视频.mp4" -vn -c:a libvorbis -q:a 5 "音频.ogg"</code></pre></div>
+<blockquote><p><code>-vn</code> = 去掉视频流，只留音频。</p></blockquote>
+<hr>
+<h2 id="sec-5">5. 压缩视频（减小体积）</h2>
+<div class="code-wrap"><div class="code-head"><span class="code-lang">sh</span><button type="button" class="copy-btn" data-label="复制" aria-label="复制这段命令">复制</button></div><pre><code><span class="c-comment"># 按质量压缩：CRF 越小画质越好体积越大（18~28 常用，23 均衡）</span>
+ffmpeg -y -i "输入.mp4" -c:v libx264 -crf 28 -preset fast -c:a aac -b:a 96k "压缩.mp4"
+
+<span class="c-comment"># 按分辨率压缩：缩到 720p</span>
+ffmpeg -y -i "输入.mp4" -vf "scale=-2:720" -c:v libx264 -crf 28 -c:a aac -b:a 96k "720p.mp4"
+
+<span class="c-comment"># 按分辨率压缩：缩到 480p（省流量）</span>
+ffmpeg -y -i "输入.mp4" -vf "scale=-2:480" -c:v libx264 -crf 30 -c:a aac -b:a 64k "480p.mp4"
+
+<span class="c-comment"># 按目标码率压缩（1Mbps）</span>
+ffmpeg -y -i "输入.mp4" -b:v 1M -c:v libx264 -c:a aac -b:a 128k "小体积.mp4"</code></pre></div>
+<blockquote><p><code>scale=-2:720</code> 里的 <code>-2</code> 表示宽度自动计算（保证是偶数，H.264 要求）。<br><code>-preset</code> 越慢压缩率越高：<code>ultrafast &lt; fast &lt; medium &lt; slow</code>。</p></blockquote>
+<hr>
+<h2 id="sec-6">6. 剪辑与截取</h2>
+<div class="code-wrap"><div class="code-head"><span class="code-lang">sh</span><button type="button" class="copy-btn" data-label="复制" aria-label="复制这段命令">复制</button></div><pre><code><span class="c-comment"># 从第 10 秒开始，截取 30 秒（流复制，秒级，推荐）</span>
+ffmpeg -y -ss 00:00:10 -i "输入.mp4" -t 30 -c copy "片段.mp4"
+
+<span class="c-comment"># 截取 1:00 到 3:00 之间</span>
+ffmpeg -y -ss 00:01:00 -to 00:03:00 -i "输入.mp4" -c copy "片段.mp4"
+
+<span class="c-comment"># 精确剪辑（重新编码，画质略损失但时间点精确）</span>
+ffmpeg -y -i "输入.mp4" -ss 00:00:10 -t 30 -c:v libx264 -crf 23 -c:a aac "精确片段.mp4"
+
+<span class="c-comment"># 截取音频片段</span>
+ffmpeg -y -ss 00:01:30 -t 60 -i "音频.mp3" -c copy "片段.mp3"</code></pre></div>
+<blockquote><p><code>-ss</code> 放在 <code>-i</code> <strong>前面</strong>是快速定位（关键帧级，快）；放在后面是精确解码定位（慢但准）。</p></blockquote>
+<hr>
+<h2 id="sec-7">7. 截图 / 图片</h2>
+<div class="code-wrap"><div class="code-head"><span class="code-lang">sh</span><button type="button" class="copy-btn" data-label="复制" aria-label="复制这段命令">复制</button></div><pre><code><span class="c-comment"># 截取第 5 秒的画面为 JPG</span>
+ffmpeg -y -ss 5 -i "视频.mp4" -frames:v 1 "截图.jpg"
+
+<span class="c-comment"># 每秒截一张图（输出 图001.jpg 图002.jpg…）</span>
+ffmpeg -y -i "视频.mp4" -vf fps=1 "图%03d.jpg"
+
+<span class="c-comment"># 图片转视频（每张 2 秒）</span>
+ffmpeg -y -framerate 1/2 -i "图%03d.jpg" -c:v libx264 -pix_fmt yuv420p "幻灯片.mp4"
+
+<span class="c-comment"># 单张图压缩/缩放</span>
+ffmpeg -y -i "照片.jpg" -vf "scale=1080:-2" -q:v 3 "缩小.jpg"
+
+<span class="c-comment"># 图片转 PNG</span>
+ffmpeg -y -i "照片.jpg" "照片.png"</code></pre></div>
+<hr>
+<h2 id="sec-8">8. 动图 GIF</h2>
+<div class="code-wrap"><div class="code-head"><span class="code-lang">sh</span><button type="button" class="copy-btn" data-label="复制" aria-label="复制这段命令">复制</button></div><pre><code><span class="c-comment"># 视频转 GIF（480 宽，12fps，循环）</span>
+ffmpeg -y -i "视频.mp4" -vf "fps=12,scale=480:-1:flags=lanczos" -loop 0 "动图.gif"
+
+<span class="c-comment"># 高质量 GIF（先生成调色板，体积更小画质更好）</span>
+ffmpeg -y -i "视频.mp4" -vf "fps=12,scale=480:-1:flags=lanczos,palettegen" -frames:v 1 "palette.png"
+ffmpeg -y -i "视频.mp4" -i "palette.png" -vf "fps=12,scale=480:-1:flags=lanczos,paletteuse" "动图.gif"
+
+<span class="c-comment"># GIF 转 MP4</span>
+ffmpeg -y -i "动图.gif" -movflags faststart -pix_fmt yuv420p "动图.mp4"</code></pre></div>
+<hr>
+<h2 id="sec-9">9. 音频处理</h2>
+<div class="code-wrap"><div class="code-head"><span class="code-lang">sh</span><button type="button" class="copy-btn" data-label="复制" aria-label="复制这段命令">复制</button></div><pre><code><span class="c-comment"># 调整音量（放大到 2 倍）</span>
+ffmpeg -y -i "音频.mp3" -af "volume=2.0" "大声.mp3"
+
+<span class="c-comment"># 调整速度（1.5 倍速，音调会变高）</span>
+ffmpeg -y -i "音频.mp3" -af "atempo=1.5" "加速.mp3"
+
+<span class="c-comment"># 调整速度但保持音调（不改音色）</span>
+ffmpeg -y -i "音频.mp3" -af "atempo=1.25,atempo=1.2" "1.5倍速保调.mp3"
+
+<span class="c-comment"># 音量标准化（响度统一，适合播客）</span>
+ffmpeg -y -i "音频.mp3" -af "loudnorm=I=-16:TP=-1.5:LRA=11" "标准化.mp3"
+
+<span class="c-comment"># 音频拼接（多个文件依次接起来，先建列表）</span>
+<span class="c-comment"># 先把每个文件转成相同参数：aac 44100 立体声</span>
+for f in a.mp3 b.mp3 c.mp3; do ffmpeg -y -i "$f" -ar 44100 -ac 2 "p_${f%.*}.wav"; done
+printf "file 'p_a.wav'\nfile 'p_b.wav'\nfile 'p_c.wav'\n" &gt; list.txt
+ffmpeg -y -f concat -safe 0 -i list.txt -c:a libmp3lame "合并.mp3"
+
+<span class="c-comment"># 截取音频的开头 30 秒</span>
+ffmpeg -y -i "音频.mp3" -t 30 -c copy "前30秒.mp3"
+
+<span class="c-comment"># 音频淡入淡出</span>
+ffmpeg -y -i "音频.mp3" -af "afade=t=in:st=0:d=3,afade=t=out:st=27:d=3" "淡入淡出.mp3"</code></pre></div>
+<blockquote><p>注：<code>afade</code> 不在本机精简集内，若报 "No such filter"，改用 <code>volume</code> 手动处理或重新编译。</p></blockquote>
+<hr>
+<h2 id="sec-10">10. 视频拼接与合成</h2>
+<div class="code-wrap"><div class="code-head"><span class="code-lang">sh</span><button type="button" class="copy-btn" data-label="复制" aria-label="复制这段命令">复制</button></div><pre><code><span class="c-comment"># 拼接多个视频（先建列表，所有视频必须同编码同分辨率同帧率）</span>
+printf "file 'v1.mp4'\nfile 'v2.mp4'\nfile 'v3.mp4'\n" &gt; list.txt
+ffmpeg -y -f concat -safe 0 -i list.txt -c copy "合并.mp4"
+
+<span class="c-comment"># 不同规格视频先统一参数再拼接</span>
+ffmpeg -y -i "v1.mkv" -vf "scale=1280:720,fps=30" -c:v libx264 -c:a aac "v1_n.mp4"
+
+<span class="c-comment"># 给视频加背景音（替换原音轨）</span>
+ffmpeg -y -i "视频.mp4" -i "音乐.mp3" -map 0:v -map 1:a -shortest -c:v copy -c:a aac "配乐.mp4"
+
+<span class="c-comment"># 音视频混合（保留原声 + 叠加背景音乐）</span>
+ffmpeg -y -i "视频.mp4" -i "音乐.mp3" -filter_complex "[0:a]volume=1.0[a0];[1:a]volume=0.3[a1];[a0][a1]amix=inputs=2:duration=first" -map 0:v -map "[a]" -c:v copy -c:a aac "混音.mp4"
+
+<span class="c-comment"># 延时/提前音频（音频延迟 2 秒）</span>
+ffmpeg -y -i "视频.mp4" -itsoffset 2 -i "视频.mp4" -map 0:v -map 1:a -c copy "延迟.mp4"</code></pre></div>
+<hr>
+<h2 id="sec-11">11. 画面处理</h2>
+<div class="code-wrap"><div class="code-head"><span class="code-lang">sh</span><button type="button" class="copy-btn" data-label="复制" aria-label="复制这段命令">复制</button></div><pre><code><span class="c-comment"># 缩放（保持比例）</span>
+ffmpeg -y -i "输入.mp4" -vf "scale=1280:-2" "缩放.mp4"
+
+<span class="c-comment"># 裁剪（从 (100,50) 开始裁 640x480）</span>
+ffmpeg -y -i "输入.mp4" -vf "crop=640:480:100:50" "裁剪.mp4"
+
+<span class="c-comment"># 旋转 90 度</span>
+ffmpeg -y -i "输入.mp4" -vf "transpose=1" "旋转.mp4"     # 顺时针 90°
+ffmpeg -y -i "输入.mp4" -vf "transpose=2" "旋转.mp4"     # 逆时针 90°
+
+<span class="c-comment"># 镜像</span>
+ffmpeg -y -i "输入.mp4" -vf "hflip" "左右翻.mp4"
+ffmpeg -y -i "输入.mp4" -vf "vflip" "上下翻.mp4"
+
+<span class="c-comment"># 改变帧率</span>
+ffmpeg -y -i "输入.mp4" -r 30 "30帧.mp4"
+
+<span class="c-comment"># 添加黑边（输出 1080x1920 竖屏）</span>
+ffmpeg -y -i "输入.mp4" -vf "pad=1080:1920:(ow-iw)/2:(oh-ih)/2:black" "竖屏.mp4"</code></pre></div>
+<hr>
+<h2 id="sec-12">12. 实用技巧</h2>
+<div class="code-wrap"><div class="code-head"><span class="code-lang">sh</span><button type="button" class="copy-btn" data-label="复制" aria-label="复制这段命令">复制</button></div><pre><code><span class="c-comment"># 只输出视频不要音频</span>
+ffmpeg -y -i "输入.mp4" -an -c:v copy "纯视频.mp4"
+
+<span class="c-comment"># 只输出音频不要视频</span>
+ffmpeg -y -i "输入.mp4" -vn -c:a copy "纯音频.m4a"
+
+<span class="c-comment"># 保持文件大小可播放（faststart，网页加载更快）</span>
+ffmpeg -y -i "输入.mp4" -c copy -movflags +faststart "网络优化.mp4"
+
+<span class="c-comment"># 批量把当前目录所有 mp4 转成 mp3</span>
+for f in *.mp4; do ffmpeg -y -i "$f" -vn -c:a libmp3lame -b:a 192k "${f%.mp4}.mp3"; done
+
+<span class="c-comment"># 批量压缩当前目录所有视频</span>
+for f in *.mp4; do ffmpeg -y -i "$f" -c:v libx264 -crf 28 -preset fast -c:a aac -b:a 96k "small_$f"; done
+
+<span class="c-comment"># 只处理视频的前 10 秒（快速试转，验证参数）</span>
+ffmpeg -y -ss 0 -t 10 -i "大文件.mp4" -c:v libx264 -crf 28 "试转10秒.mp4"</code></pre></div>
+<hr>
+<h2 id="sec-13">13. 常见报错速查</h2>
+<div class="table-wrap wide"><table><thead><tr><th>报错</th><th>原因</th><th>解决</th></tr></thead><tbody><tr><td><code>ffmpeg: inaccessible or not found</code></td><td>在普通用户 shell 里执行</td><td>先 <code>su</code> 切 root</td></tr><tr><td><code>No such file or directory</code></td><td>路径不对或没权限读</td><td>root 下访问；路径加双引号</td></tr><tr><td><code>Permission denied</code></td><td>输出目录不可写</td><td>换到 <code>/sdcard/</code> 下常见目录</td></tr><tr><td><code>Unknown encoder 'xxx'</code></td><td>精简集里没有这个编码器</td><td>换用已支持的编码器，或重新编译</td></tr><tr><td><code>No such filter: 'xxx'</code></td><td>精简集里没有这个滤镜</td><td>换用已支持滤镜，或重新编译</td></tr><tr><td><code>Invalid data found</code></td><td>文件损坏或格式不识别</td><td>检查文件；B 站 m4s 需两路合成</td></tr><tr><td><code>height not divisible by 2</code></td><td>缩放后宽高不是偶数</td><td>用 <code>scale=-2:720</code>（<code>-2</code> 自动取偶数）</td></tr><tr><td><code>Cannot open output file</code></td><td>输出目录不存在</td><td>先 <code>mkdir -p</code> 创建目录</td></tr></tbody></table></div>
+<hr>
+<h2 id="sec-14">14. 本机精简集能力清单</h2>
+<p><strong>支持的解码器</strong>：h264, hevc, vp8, vp9, mpeg4, mpeg2video, mjpeg, png, gif, aac, mp3, flac, opus, vorbis, pcm_s16le, pcm_s24le, subrip, movtext</p>
+<p><strong>支持的编码器</strong>：libx264, aac, libmp3lame, libvorbis, flac, opus, pcm_s16le, png, mjpeg, gif</p>
+<p><strong>支持的容器（封装）</strong>：mp4, ipod(m4a), matroska(mkv), webm, mov, mpegts, adts, mp3, flac, ogg, wav, gif, image2, concat, h264, hevc</p>
+<p><strong>支持的滤镜</strong>：scale, crop, trim, atrim, concat, fps, format, aformat, volume, loudnorm, pad, rotate, hflip, vflip, transpose, setpts, asetpts, atempo, amix, adelay, apad, overlay, aresample, anull, null, split</p>
+<p><strong>支持的协议</strong>：file, pipe, http, https, crypto, data</p>
+<blockquote><p>❌ 不支持：AV1 编码、ProRes、字幕硬编码(ass/subtitles 滤镜)、<code>lavfi</code> 虚拟测试源、rtsp/rtmp 流、ffplay<br>🔧 需要补充功能？按 <code>Download/DSH-Go/BUILD_INFO.md</code> 在电脑上重编加回即可。</p></blockquote>
+<hr>
+<h2 id="sec-15">附：位置备忘</h2>
+<div class="table-wrap"><table><thead><tr><th>内容</th><th>路径</th></tr></thead><tbody><tr><td>ffmpeg 主程序（root PATH）</td><td><code>/data/adb/ksu/bin/ffmpeg</code></td></tr><tr><td>ffmpeg 备用</td><td><code>/data/local/tmp/ffmpeg</code></td></tr><tr><td>原始二进制备份</td><td><code>/sdcard/Download/DSH-Go/ffmpeg</code></td></tr><tr><td>构建存档</td><td><code>/sdcard/Download/DSH-Go/BUILD_INFO.md</code></td></tr><tr><td>构建 prompt</td><td><code>/sdcard/Download/DSH-Go/ffmpeg_build_prompt.txt</code></td></tr></tbody></table></div>
+<hr>
+<p><em>生成时间：2026-12-06</em></p>
+</main>
+<footer class="page-foot">FFmpeg 常用命令手册（Android） · 共 15 个代码块 · 输出目录 /sdcard/Download/ffmpeg-gui/</footer>
+</div>
+<script>
+
+(function () {
+  'use strict';
+  function fallbackCopy(text) {
+    var ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.top = '-1000px';
+    ta.style.left = '-1000px';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    ta.setSelectionRange(0, text.length);
+    var ok = false;
+    try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+    document.body.removeChild(ta);
+    return ok;
+  }
+  function copyText(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      return navigator.clipboard.writeText(text).then(function () { return true; })
+        .catch(function () { return fallbackCopy(text); });
+    }
+    return Promise.resolve(fallbackCopy(text));
+  }
+  function flash(btn, ok) {
+    var label = btn.getAttribute('data-label') || '复制';
+    if (btn._timer) { clearTimeout(btn._timer); }
+    btn.textContent = ok ? '已复制' : '复制失败';
+    btn.classList.toggle('done', ok);
+    btn.classList.toggle('err', !ok);
+    btn._timer = setTimeout(function () {
+      btn.textContent = label;
+      btn.classList.remove('done', 'err');
+      btn._timer = null;
+    }, 1600);
+  }
+  Array.prototype.forEach.call(document.querySelectorAll('.copy-btn'), function (btn) {
+    btn.addEventListener('click', function () {
+      var scope = btn.closest('.code-wrap') || btn.closest('.card');
+      var code = scope ? scope.querySelector('pre code') : null;
+      if (!code) { flash(btn, false); return; }
+      copyText(code.textContent.replace(/\s+$/, '')).then(function (ok) { flash(btn, ok); });
+    });
+  });
+})();
+
+</script>
+</body>
+</html>

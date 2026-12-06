@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- v3.1 主题色属性：供深色/浅色/跟随系统三种主题覆盖 -->
+    <attr name="cBgMain" format="color" />
+    <attr name="cBgRootStart" format="color" />
+    <attr name="cBgRootEnd" format="color" />
+    <attr name="cCardBg" format="color" />
+    <attr name="cCardStroke" format="color" />
+    <attr name="cTextMain" format="color" />
+    <attr name="cTextSecondary" format="color" />
+    <attr name="cLogBg" format="color" />
+    <attr name="cLogBorder" format="color" />
+    <attr name="cLogText" format="color" />
+    <attr name="cEditBg" format="color" />
+    <attr name="cEditStroke" format="color" />
+    <attr name="cHint" format="color" />
+    <attr name="cStatus" format="color" />
+    <attr name="cSectionBlue" format="color" />
+    <attr name="cSectionGreen" format="color" />
+    <attr name="cSectionOrange" format="color" />
+    <attr name="cSectionPurple" format="color" />
+    <attr name="cLink" format="color" />
+    <attr name="cAccent" format="color" />
+    <attr name="cBtnPrimary" format="color" />
+    <attr name="cBtnPrimaryText" format="color" />
+    <attr name="cBtnGhost" format="color" />
+    <attr name="cBtnGhostText" format="color" />
+    <attr name="cBtnDanger" format="color" />
+    <attr name="cBtnDangerText" format="color" />
+    <attr name="cBtnMuted" format="color" />
+    <attr name="cBtnMutedText" format="color" />
+    <attr name="cChipBg" format="color" />
+    <attr name="cChipText" format="color" />
+</resources>

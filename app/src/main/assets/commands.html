@@ -5,33 +5,57 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
 <title>FFmpeg 指令集大全</title>
 <style>
-  html, body { margin: 0; padding: 0; background: #101010; color: #FFFFFF; font-family: sans-serif; }
-  @media (prefers-color-scheme: light) {
-    html, body { background: #FAFAFA; color: #212121; }
-    h1 { color: #B8860B; }
-    h2 { color: #1565C0 !important; border-bottom-color: #DDDDDD !important; }
-    .desc { color: #757575 !important; }
-    .card { background: #FFFFFF !important; border-color: #DDDDDD !important; }
-    .card .name { color: #212121 !important; }
-    textarea { background: #F5F5F5 !important; color: #1B5E20 !important; border-color: #CCCCCC !important; }
+  :root {
+    --bg: #0A0E14; --fg: #E6EEF6; --h1: #22D3EE; --h2: #2DD4BF; --desc: #8FA3B8;
+    --card: #121A24; --border: #223141; --name: #E6EEF6; --sub: #8FA3B8;
+    --ta-bg: #080B10; --ta-fg: #7DD3FC; --ta-border: #23303F;
+    --pick: #22D3EE; --copy: #A78BFA; --exec: #34D399; --btn-fg: #04161C;
   }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #F4F7FA; --fg: #0F172A; --h1: #0891B2; --h2: #0D9488; --desc: #64748B;
+      --card: #FFFFFF; --border: #DFE7EF; --name: #0F172A; --sub: #64748B;
+      --ta-bg: #F8FAFC; --ta-fg: #0E7490; --ta-border: #CBD5E1;
+      --pick: #0891B2; --copy: #7C3AED; --exec: #0D9488; --btn-fg: #FFFFFF;
+    }
+  }
+  /* App 内强制主题（?theme=dark|light），优先于系统深浅色 */
+  html.theme-dark {
+    --bg: #0A0E14; --fg: #E6EEF6; --h1: #22D3EE; --h2: #2DD4BF; --desc: #8FA3B8;
+    --card: #121A24; --border: #223141; --name: #E6EEF6; --sub: #8FA3B8;
+    --ta-bg: #080B10; --ta-fg: #7DD3FC; --ta-border: #23303F;
+    --pick: #22D3EE; --copy: #A78BFA; --exec: #34D399; --btn-fg: #04161C;
+  }
+  html.theme-light {
+    --bg: #F4F7FA; --fg: #0F172A; --h1: #0891B2; --h2: #0D9488; --desc: #64748B;
+    --card: #FFFFFF; --border: #DFE7EF; --name: #0F172A; --sub: #64748B;
+    --ta-bg: #F8FAFC; --ta-fg: #0E7490; --ta-border: #CBD5E1;
+    --pick: #0891B2; --copy: #7C3AED; --exec: #0D9488; --btn-fg: #FFFFFF;
+  }
+  html, body { margin: 0; padding: 0; background: var(--bg); color: var(--fg); font-family: sans-serif; }
   body { padding: 10px 10px 40px; }
-  h1 { font-size: 17px; color: #FFD54F; margin: 4px 0 6px; }
-  .desc { font-size: 11px; color: #9E9E9E; margin: 0 0 8px; }
-  h2 { font-size: 14px; color: #64B5F6; margin: 18px 0 6px; padding-bottom: 4px; border-bottom: 1px solid #333; }
-  .card { background: #1A1A1A; border: 1px solid #333; border-radius: 10px; padding: 8px 10px; margin: 8px 0; }
-  .card .name { font-size: 13px; font-weight: bold; color: #FFFFFF; }
-  .card .sub { font-size: 10px; color: #9E9E9E; margin: 2px 0 6px; }
-  textarea { width: 100%; box-sizing: border-box; background: #000; color: #B2FF59; border: 1px solid #444;
+  h1 { font-size: 17px; color: var(--h1); margin: 4px 0 6px; }
+  .desc { font-size: 11px; color: var(--desc); margin: 0 0 8px; }
+  h2 { font-size: 14px; color: var(--h2); margin: 18px 0 6px; padding-bottom: 4px; border-bottom: 1px solid var(--border); }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; margin: 8px 0; }
+  .card .name { font-size: 13px; font-weight: bold; color: var(--name); }
+  .card .sub { font-size: 10px; color: var(--sub); margin: 2px 0 6px; }
+  textarea { width: 100%; box-sizing: border-box; background: var(--ta-bg); color: var(--ta-fg); border: 1px solid var(--ta-border);
     border-radius: 8px; font-family: monospace; font-size: 11px; line-height: 1.5; padding: 7px;
     min-height: 56px; resize: vertical; }
   .btns { margin-top: 6px; }
   button { border: none; border-radius: 8px; padding: 7px 14px; font-size: 12px; font-weight: bold;
-    margin-right: 6px; color: #000; }
-  .pick { background: #FFD54F; }
-  .copy { background: #CE93D8; }
-  .exec { background: #81C784; }
+    margin-right: 6px; color: var(--btn-fg); }
+  .pick { background: var(--pick); }
+  .copy { background: var(--copy); }
+  .exec { background: var(--exec); }
 </style>
+<script>
+  (function () {
+    var m = location.search.match(/[?&]theme=(dark|light)/);
+    if (m) { document.documentElement.className = 'theme-' + m[1]; }
+  })();
+</script>
 </head>
 <body>
 <h1>FFmpeg 指令集大全</h1>

@@ -1,4 +1,4 @@
-package com.dsh.ffmpegui;
+package com.gui_ffmpeg.synchron;
 
 import android.app.Activity;
 import android.content.ClipData;
@@ -29,6 +29,7 @@ public class WebActivity extends Activity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        ThemeUtil.apply(this);
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_web);
         web = (WebView) findViewById(R.id.webView);
@@ -37,7 +38,7 @@ public class WebActivity extends Activity {
         s.setAllowFileAccess(true);
         s.setDomStorageEnabled(true);
         web.addJavascriptInterface(new JsBridge(), "Android");
-        web.loadUrl("file:///android_asset/commands.html");
+        web.loadUrl("file:///android_asset/commands.html?theme=" + (ThemeUtil.isDark(this) ? "dark" : "light"));
     }
 
     private class JsBridge {

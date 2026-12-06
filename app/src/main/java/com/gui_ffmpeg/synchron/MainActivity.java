@@ -1,4 +1,4 @@
-package com.dsh.ffmpegui;
+package com.gui_ffmpeg.synchron;
 
 import android.Manifest;
 import android.app.Activity;
@@ -59,6 +59,10 @@ public class MainActivity extends Activity {
     private static final int ACT_NONE = 0;
     private static final int ACT_BILI_V = 1;
     private static final int ACT_BILI_A = 2;
+    /** 反馈邮箱（关于 / 直接反馈共用） */
+    private static final String FEEDBACK_EMAIL = "2456562791@qq.com";
+    private static final String GITHUB_URL = "https://github.com/TXH0731/ffmpeg-gui-Android";
+
     private static final int ACT_MUSIC_V = 3;
     private static final int ACT_MUSIC_A = 4;
 
@@ -71,6 +75,9 @@ public class MainActivity extends Activity {
     private Button btnBili, btnConcat, btnMusic, btnBatchMp3, btnBatchCompress, btnRun, btnCancel, btnClear;
     private EditText etExtra, etFullCmd;
     private ScrollView svLog;
+    private TextView btnNewLog;
+    /** 控制台是否跟随最新输出（用户主动往上翻时置 false，不再强制滚到底部） */
+    private boolean logPinned = true;
 
     /* ---------- 状态 ---------- */
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -113,7 +120,8 @@ public class MainActivity extends Activity {
     private String musicAudio = null;
     private int pendingAction = ACT_NONE;
     private volatile Process curProcess = null;
-    private boolean selfTested = false;
+    private static boolean selfTested = false;
+    private boolean ffmpegStarting = false;
 
     /** 自检：把 ffmpeg 状态写入 /sdcard/Download/ffmpeg-gui/selftest.txt */
     private void selfTest() {
@@ -161,6 +169,8 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        // v3.1：按用户选择应用深色/浅色/跟随系统外观（必须在 super 之前）
+        ThemeUtil.apply(this);
         // 允许 file:// 打开文件夹
         StrictMode.setVmPolicy(new StrictMode.VmPolicy.Builder().build());
         super.onCreate(savedInstanceState);
@@ -172,6 +182,34 @@ public class MainActivity extends Activity {
         btnOpenFolder = (Button) findViewById(R.id.btnOpenFolder);
         btnHelp = (Button) findViewById(R.id.btnHelp);
         svLog = (ScrollView) findViewById(R.id.svLog);
+        btnNewLog = (TextView) findViewById(R.id.btnNewLog);
+        if (btnNewLog != null) {
+            btnNewLog.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    logPinned = true;
+                    btnNewLog.setVisibility(View.GONE);
+                    scrollLogToBottom();
+                }
+            });
+        }
+        if (svLog != null) {
+            svLog.setOnScrollChangeListener(new View.OnScrollChangeListener() {
+                @Override
+                public void onScrollChange(View v, int scrollX, int scrollY, int oldScrollX, int oldScrollY) {
+                    View child = svLog.getChildAt(0);
+                    if (child == null) {
+                        return;
+                    }
+                    int bottomGap = child.getBottom() - (scrollY + svLog.getHeight());
+                    boolean atBottom = bottomGap <= (int) (8 * getResources().getDisplayMetrics().density);
+                    logPinned = atBottom;
+                    if (atBottom && btnNewLog != null && btnNewLog.getVisibility() == View.VISIBLE) {
+                        btnNewLog.setVisibility(View.GONE);
+                    }
+                }
+            });
+        }
         btnPick = (Button) findViewById(R.id.btnPick);
         btnPickFolder = (Button) findViewById(R.id.btnPickFolder);
         btnInfo = (Button) findViewById(R.id.btnInfo);
@@ -302,14 +340,17 @@ public class MainActivity extends Activity {
                 Process p = curProcess;
                 if (p != null) {
                     p.destroy();
+                    curProcess = null;
                     appendLog("[已请求取消]");
                 }
+                // 立即释放运行锁，避免取消后「已有任务在运行」卡住后续操作
+                running = false;
             }
         });
         btnClear.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                showLogMenu();
+                showMoreMenu();
             }
         });
         btnHelp.setOnClickListener(new View.OnClickListener() {
@@ -339,7 +380,7 @@ public class MainActivity extends Activity {
             svLog.post(new Runnable() {
                 @Override
                 public void run() {
-                    svLog.fullScroll(View.FOCUS_DOWN);
+                    scrollLogToBottom();
                 }
             });
         }
@@ -392,6 +433,10 @@ public class MainActivity extends Activity {
     }
 
     private void initFfmpeg() {
+        if (ready || ffmpegStarting) {
+            return;
+        }
+        ffmpegStarting = true;
         setStatus("准备中：解压内置 ffmpeg…");
         new Thread(new Runnable() {
             @Override
@@ -424,6 +469,7 @@ public class MainActivity extends Activity {
                         }
                     });
                 } catch (Exception e) {
+                    ffmpegStarting = false;
                     ui.post(new Runnable() {
                         @Override
                         public void run() {
@@ -525,7 +571,7 @@ public class MainActivity extends Activity {
             doBiliMerge();
         } else if (act == ACT_MUSIC_V) {
             musicVideo = path;
-            setStatus("已选视频，请选择要加的背景音乐…");
+            setStatus("已选视频（基底），请选择背景音乐（比视频短会自动循环）…");
             startPickFile(ACT_MUSIC_A);
         } else if (act == ACT_MUSIC_A) {
             musicAudio = path;
@@ -751,8 +797,7 @@ public class MainActivity extends Activity {
 
     /** 是否处于系统深色模式 */
     private boolean isNight() {
-        int mode = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
-        return mode == Configuration.UI_MODE_NIGHT_YES;
+        return ThemeUtil.isDark(this);
     }
 
     /** 由 ffmpeg 输出构造详细的中文 Markdown 属性报告 */
@@ -1073,17 +1118,65 @@ public class MainActivity extends Activity {
         }
         musicVideo = null;
         musicAudio = null;
-        setStatus("加背景音：请选择视频文件…");
+        setStatus("加背景音：请选择视频文件（成品画面与时长以视频为准）…");
         startPickFile(ACT_MUSIC_V);
     }
 
     private void doMusicMix() {
-        List<String> cmd = newCmd();
-        cmd.addAll(Arrays.asList("-i", musicVideo, "-i", musicAudio,
-                "-map", "0:v", "-map", "1:a", "-shortest", "-c:v", "copy", "-c:a", "aac"));
-        File out = uniqueFile(new File(OUT_DIR, "配乐_" + ts() + ".mp4"));
-        cmd.add(out.getAbsolutePath());
-        executeAsync(cmd, out, "加背景音");
+        final String video = musicVideo;
+        final String audio = musicAudio;
+        setStatus("加背景音：正在检查视频文件…");
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final boolean hasVideo = probeHasVideo(video);
+                ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (!hasVideo) {
+                            logError("加背景音：所选文件不含视频画面，已中止：" + video);
+                            setStatus("失败：所选文件不含视频画面");
+                            toast("所选文件不是视频，请重新选择");
+                            return;
+                        }
+                        appendLog("[信息] 加背景音：以视频为基底（画面与时长以视频为准），"
+                                + "背景音乐不足时自动循环");
+                        List<String> cmd = newCmd();
+                        cmd.addAll(Arrays.asList("-i", video,
+                                "-stream_loop", "-1", "-i", audio,
+                                "-map", "0:v:0", "-map", "1:a:0", "-shortest",
+                                "-c:v", "copy", "-c:a", "aac", "-b:a", "192k"));
+                        File out = uniqueFile(new File(OUT_DIR, "配乐_" + ts() + ".mp4"));
+                        cmd.add(out.getAbsolutePath());
+                        executeAsync(cmd, out, "加背景音");
+                    }
+                });
+            }
+        }).start();
+    }
+
+    /** 文件是否含视频画面（ffmpeg -i 解析流信息）；用于确认“加背景音”的基底是视频 */
+    private boolean probeHasVideo(String path) {
+        try {
+            List<String> cmd = newCmd();
+            cmd.addAll(Arrays.asList("-i", path));
+            ProcessBuilder pb = new ProcessBuilder(cmd);
+            pb.redirectErrorStream(true);
+            Process p = pb.start();
+            BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream(), "UTF-8"));
+            StringBuilder sb = new StringBuilder();
+            String line;
+            while ((line = r.readLine()) != null) {
+                sb.append(line).append('\n');
+            }
+            p.waitFor();
+            boolean has = sb.indexOf("Video:") >= 0;
+            appendLog("[调试] 加背景音：视频流检查" + (has ? "通过（作为基底）" : "未发现视频流"));
+            return has;
+        } catch (Exception e) {
+            appendLog("检查视频失败: " + e);
+            return false;
+        }
     }
 
     /* ---------- 视频拼接 ---------- */
@@ -1599,6 +1692,80 @@ public class MainActivity extends Activity {
 
     /* ---------- 日志功能：分级 / 采集 / 打包 ---------- */
 
+    /** 「更多」一级菜单（v3.1）：外观 / 日志与反馈 / 关于 */
+    private void showMoreMenu() {
+        String[] items = {
+                "深色模式（当前：" + ThemeUtil.MODE_NAMES[ThemeUtil.getMode(this)] + "）",
+                "日志与反馈",
+                "关于"
+        };
+        new AlertDialog.Builder(this)
+                .setTitle("更多")
+                .setItems(items, new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int which) {
+                        if (which == 0) {
+                            showThemePicker();
+                        } else if (which == 1) {
+                            showLogMenu();
+                        } else {
+                            showAboutMenu();
+                        }
+                    }
+                })
+                .setNegativeButton("关闭", null)
+                .show();
+    }
+
+    /** 深色模式：深色 / 浅色 / 跟随系统 */
+    private void showThemePicker() {
+        final int current = ThemeUtil.getMode(this);
+        new AlertDialog.Builder(this)
+                .setTitle("深色模式")
+                .setSingleChoiceItems(ThemeUtil.MODE_NAMES, current,
+                        new DialogInterface.OnClickListener() {
+                            @Override
+                            public void onClick(DialogInterface d, int which) {
+                                d.dismiss();
+                                if (which == current) {
+                                    return;
+                                }
+                                ThemeUtil.setMode(MainActivity.this, which);
+                                recreate();
+                            }
+                        })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    /** 「关于」：开源许可 / 邮箱 / GitHub */
+    private void showAboutMenu() {
+        String[] items = {
+                "开源许可与第三方声明",
+                "联系作者：" + FEEDBACK_EMAIL,
+                "GitHub 仓库",
+                "版本：v" + appVersion()
+        };
+        new AlertDialog.Builder(this)
+                .setTitle("关于")
+                .setItems(items, new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int which) {
+                        if (which == 0) {
+                            showOssNotice();
+                        } else if (which == 1) {
+                            openEmail("[FFmpeg GUI v" + appVersion() + "] 反馈",
+                                    buildFeedbackBody(null, null));
+                        } else if (which == 2) {
+                            openUrl(GITHUB_URL);
+                        }
+                    }
+                })
+                .setNegativeButton("关闭", null)
+                .show();
+    }
+
+    /** 「日志与反馈」二级菜单 */
     private void showLogMenu() {
         String[] items = {
                 sCapturing ? "日志分级（采集中锁定：调试）"
@@ -1608,7 +1775,7 @@ public class MainActivity extends Activity {
                 "清空控制台日志"
         };
         new AlertDialog.Builder(this)
-                .setTitle("帮助与反馈")
+                .setTitle("日志与反馈")
                 .setItems(items, new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface d, int which) {
@@ -1629,6 +1796,109 @@ public class MainActivity extends Activity {
                 })
                 .setNegativeButton("关闭", null)
                 .show();
+    }
+
+    /** 打开邮件应用（mailto 快捷方式，无附件） */
+    private void openEmail(String subject, String body) {
+        try {
+            String uri = "mailto:" + FEEDBACK_EMAIL
+                    + "?subject=" + Uri.encode(subject == null ? "" : subject)
+                    + "&body=" + Uri.encode(body == null ? "" : body);
+            startActivity(new Intent(Intent.ACTION_SENDTO, Uri.parse(uri)));
+        } catch (Exception e) {
+            copyToClipboard(FEEDBACK_EMAIL);
+            toast("未找到邮件应用，邮箱已复制：" + FEEDBACK_EMAIL);
+        }
+    }
+
+    private void openUrl(String url) {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+        } catch (Exception e) {
+            copyToClipboard(url);
+            toast("无法打开链接，已复制到剪贴板");
+        }
+    }
+
+    /** 反馈邮件正文：通用模板 + 自动采集的设备信息 + 用户填写的问题描述 */
+    private String buildFeedbackBody(String issue, String zipName) {
+        StringBuilder b = new StringBuilder();
+        b.append("您好，我在使用 FFmpeg GUI 时遇到问题，反馈如下：\n\n");
+        b.append("【问题描述】\n");
+        if (issue != null && issue.trim().length() > 0) {
+            b.append(issue.trim()).append("\n\n");
+        } else {
+            b.append("（请补充：在哪个界面、点了什么、期望结果、实际结果）\n\n");
+        }
+        b.append("【复现步骤】\n");
+        b.append("1. 打开 App，选择文件：\n");
+        b.append("2. 点击：\n");
+        b.append("3. 现象：\n\n");
+        b.append("【设备信息（App 自动采集）】\n");
+        b.append("- App：FFmpeg GUI ").append(appVersion())
+                .append("（").append(getPackageName()).append("）\n");
+        b.append("- 设备：").append(android.os.Build.MANUFACTURER).append(' ')
+                .append(android.os.Build.MODEL).append('\n');
+        b.append("- 系统：Android ").append(android.os.Build.VERSION.RELEASE)
+                .append("（SDK ").append(android.os.Build.VERSION.SDK_INT).append("）\n");
+        b.append("- 外观：").append(ThemeUtil.MODE_NAMES[ThemeUtil.getMode(this)]).append('\n');
+        b.append("- 日志级别：").append(LOG_LEVEL_NAMES[logLevel]).append('\n');
+        b.append("- 采集状态：").append(sCapturing ? ("采集中（" + sCaptureId + "）") : "未采集").append('\n');
+        b.append("- 输出目录：").append(OUT_DIR).append('\n');
+        b.append("- 时间：").append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
+                .format(new Date())).append('\n');
+        if (zipName != null) {
+            b.append("\n【附件】\n已附带调试包：").append(zipName).append('\n');
+            b.append("（若附件未自动带上，请在输出目录 反馈/ 下找到该 zip 手动添加）\n");
+        }
+        b.append("\n—— 本邮件由 App「更多 → 日志与反馈 → 直接反馈」生成\n");
+        return b.toString();
+    }
+
+    /** 直接反馈：把调试包作为邮件附件发出（正文带设备信息与问题描述） */
+    private void sendFeedbackEmail(File zip, String issue) {
+        try {
+            Intent i = new Intent(Intent.ACTION_SEND);
+            i.setType("application/zip");
+            i.putExtra(Intent.EXTRA_EMAIL, new String[]{FEEDBACK_EMAIL});
+            i.putExtra(Intent.EXTRA_SUBJECT,
+                    "[FFmpeg GUI v" + appVersion() + "] 问题反馈 · " + android.os.Build.MODEL);
+            i.putExtra(Intent.EXTRA_TEXT, buildFeedbackBody(issue, zip == null ? null : zip.getName()));
+            if (zip != null && zip.exists()) {
+                Uri u = shareUri(zip);
+                if (u != null) {
+                    i.putExtra(Intent.EXTRA_STREAM, u);
+                    i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                }
+            }
+            startActivity(Intent.createChooser(i, "选择邮件应用发送反馈"));
+        } catch (Exception e) {
+            toast("无法打开邮件应用，请手动发送到 " + FEEDBACK_EMAIL);
+            copyToClipboard(FEEDBACK_EMAIL);
+        }
+    }
+
+    /** 开源许可与第三方声明：内置在 APK assets/licenses 中，GPL 分发要求可随时查阅 */
+    private void showOssNotice() {
+        try {
+            File out = new File(getCacheDir(), "开源许可与第三方声明.md");
+            InputStream in = getAssets().open("licenses/notice.md");
+            FileOutputStream fos = new FileOutputStream(out);
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                fos.write(buf, 0, n);
+            }
+            fos.close();
+            in.close();
+            Intent i = new Intent(MainActivity.this, MdActivity.class);
+            i.putExtra("md_file", out.getAbsolutePath());
+            i.putExtra("title", "开源许可与第三方声明");
+            i.putExtra("dark", isNight());
+            startActivity(i);
+        } catch (Exception e) {
+            toast("读取开源许可失败：" + e);
+        }
     }
 
     private void showLevelPicker() {
@@ -1771,21 +2041,21 @@ public class MainActivity extends Activity {
                             new AlertDialog.Builder(MainActivity.this)
                                     .setTitle("打包完成")
                                     .setMessage("已保存至：\n" + zip.getAbsolutePath()
-                                            + "\n\n请把这个 zip 发给开发者。")
-                                    .setPositiveButton("分享调试包", new DialogInterface.OnClickListener() {
+                                            + "\n\n「直接反馈」会把该 zip 作为附件、\n"
+                                            + "自动带上设备信息，发送到 " + FEEDBACK_EMAIL + "。")
+                                    .setPositiveButton("直接反馈", new DialogInterface.OnClickListener() {
+                                        @Override
+                                        public void onClick(DialogInterface d, int w) {
+                                            sendFeedbackEmail(zip, issue);
+                                        }
+                                    })
+                                    .setNeutralButton("分享调试包", new DialogInterface.OnClickListener() {
                                         @Override
                                         public void onClick(DialogInterface d, int w) {
                                             shareFile(zip);
                                         }
                                     })
-                                    .setNeutralButton("复制路径", new DialogInterface.OnClickListener() {
-                                        @Override
-                                        public void onClick(DialogInterface d, int w) {
-                                            copyToClipboard(zip.getAbsolutePath());
-                                            toast("路径已复制");
-                                        }
-                                    })
-                                    .setNegativeButton("确定", null)
+                                    .setNegativeButton("关闭", null)
                                     .show();
                         }
                     });
@@ -2106,7 +2376,9 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** 把当前控制台缓冲显示到界面（节流与补刷共用） */
+    /** 把当前控制台缓冲显示到界面（节流与补刷共用）。
+     *  仅当用户停在底部时才自动跟随；用户正在往上翻看历史输出时保持当前滚动位置，
+     *  只在右下角提示「有新输出」，由用户自己决定何时跳到底部。 */
     private void postConsoleText() {
         final String text;
         synchronized (logBuf) {
@@ -2118,15 +2390,30 @@ public class MainActivity extends Activity {
                 if (tvLog == null || svLog == null) {
                     return;
                 }
+                boolean follow = logPinned;
                 tvLog.setText(text);
-                svLog.post(new Runnable() {
-                    @Override
-                    public void run() {
-                        if (svLog != null) {
-                            svLog.fullScroll(View.FOCUS_DOWN);
-                        }
+                if (follow) {
+                    if (btnNewLog != null) {
+                        btnNewLog.setVisibility(View.GONE);
                     }
-                });
+                    scrollLogToBottom();
+                } else if (btnNewLog != null) {
+                    btnNewLog.setVisibility(View.VISIBLE);
+                }
+            }
+        });
+    }
+
+    private void scrollLogToBottom() {
+        if (svLog == null) {
+            return;
+        }
+        svLog.post(new Runnable() {
+            @Override
+            public void run() {
+                if (svLog != null) {
+                    scrollLogToBottom();
+                }
             }
         });
     }
