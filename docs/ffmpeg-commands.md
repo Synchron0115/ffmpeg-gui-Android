@@ -31,15 +31,18 @@ ffmpeg -hide_banner -encoders
 把 video.m4s 和 audio.m4s 合成为完整视频，秒级完成
 
 ```sh
-ffmpeg -y -i 视频.m4s -i 音频.m4s -c copy /sdcard/Download/ffmpeg-gui/B站合成.mp4
+ffmpeg -y -i video.m4s -i audio.m4s -c copy /sdcard/Download/ffmpeg-gui/B站合成.mp4
 ```
+
+> 相对文件名（`video.m4s` / `audio.m4s`）只在当前目录下有效。在 App 里执行时工作目录是输出目录
+> `/sdcard/Download/ffmpeg-gui/`，所以要么把这两个文件放进该目录，要么在指令集页点「选视频 / 选音频」换成实际路径。
 
 ### 只提音频 MP3
 
 从 m4s 音频文件直接转 mp3
 
 ```sh
-ffmpeg -y -i 音频.m4s -vn -c:a libmp3lame -b:a 128k /sdcard/Download/ffmpeg-gui/音频.mp3
+ffmpeg -y -i audio.m4s -vn -c:a libmp3lame -b:a 128k /sdcard/Download/ffmpeg-gui/音频.mp3
 ```
 
 ## 格式转换

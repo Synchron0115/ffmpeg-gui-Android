@@ -49,6 +49,17 @@
   .pick { background: var(--pick); }
   .copy { background: var(--copy); }
   .exec { background: var(--exec); }
+  /* 按压闪变：非主题色的 HTML 按钮沿用 App 里「取消」键的方案——
+     文字与底色对换再换回，0.2s（前 0.1s 换过去、后 0.1s 换回来）。
+     优先级最低：点击动作照常执行，不等待动画；被切走也不留错位样式。 */
+  button { transition: background-color .1s linear, color .1s linear; }
+  button.flash { background: var(--btn-fg); color: var(--btn-cls); }
+  /* 页面内轻提示 */
+  #toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);
+    background: var(--card); color: var(--fg); border: 1px solid var(--border);
+    border-radius: 10px; padding: 9px 15px; font-size: 12.5px; box-shadow: 0 6px 20px rgba(0,0,0,.28);
+    opacity: 0; pointer-events: none; transition: opacity .18s; z-index: 99; max-width: 82%; }
+  #toast.show { opacity: 1; }
 </style>
 <script>
   (function () {
@@ -59,7 +70,7 @@
 </head>
 <body>
 <h1>FFmpeg 指令集大全</h1>
-<p class="desc">点「选文件」自动填入路径 · 点「执行」在 App 内运行 · 点「复制」复制命令 · 输出目录 /sdcard/Download/ffmpeg-gui/</p>
+<p class="desc">点「选文件」自动填入路径 · 点「执行」在 App 内运行 · 点「复制」复制命令 · 输出目录 /sdcard/Download/ffmpeg-gui/<br>命令里的 <b>video.m4s</b> / <b>audio.m4s</b> 等文件名是 B 站缓存目录下的原始文件名；不在这两个名字下时，先点「选文件」换成实际路径。</p>
 <div id="app"></div>
 
 <script>
@@ -77,9 +88,9 @@ var groups = [
     title: "B 站缓存合成",
     items: [
       { name: "m4s 视频 + 音频合成 MP4", desc: "把 video.m4s 和 audio.m4s 合成为完整视频，秒级完成", out: "B站合成.mp4",
-        tpl: "ffmpeg -y -i 视频.m4s -i 音频.m4s -c copy {输出}" },
+        tpl: "ffmpeg -y -i {输入1} -i {输入2} -c copy {输出}", two: true },
       { name: "只提音频 MP3", desc: "从 m4s 音频文件直接转 mp3", out: "音频.mp3",
-        tpl: "ffmpeg -y -i 音频.m4s -vn -c:a libmp3lame -b:a 128k {输出}" }
+        tpl: "ffmpeg -y -i {输入} -vn -c:a libmp3lame -b:a 128k {输出}" }
     ]
   },
   {
@@ -169,11 +180,11 @@ var groups = [
       { name: "多视频拼接", desc: "同编码同分辨率才能用 -c copy；GUI 视频拼接按钮更方便", out: "",
         tpl: "printf \"file 'v1.mp4'\\nfile 'v2.mp4'\\n\" > list.txt && ffmpeg -y -f concat -safe 0 -i list.txt -c copy 拼接.mp4" },
       { name: "给视频加背景音（替换原音轨）", desc: "", out: "配乐.mp4",
-        tpl: "ffmpeg -y -i 视频.mp4 -i 音乐.mp3 -map 0:v -map 1:a -shortest -c:v copy -c:a aac {输出}" },
+        tpl: "ffmpeg -y -i {输入1} -i {输入2} -map 0:v -map 1:a -shortest -c:v copy -c:a aac {输出}", two: true },
       { name: "混音（原声+背景音乐）", desc: "背景音乐音量压到 0.3", out: "混音.mp4",
-        tpl: "ffmpeg -y -i 视频.mp4 -i 音乐.mp3 -filter_complex \"[0:a]volume=1.0[a0];[1:a]volume=0.3[a1];[a0][a1]amix=inputs=2:duration=first\" -map 0:v -map \"[a]\" -c:v copy -c:a aac {输出}" },
+        tpl: "ffmpeg -y -i {输入1} -i {输入2} -filter_complex \"[0:a]volume=1.0[a0];[1:a]volume=0.3[a1];[a0][a1]amix=inputs=2:duration=first\" -map 0:v -map \"[a]\" -c:v copy -c:a aac {输出}", two: true },
       { name: "音频延迟 2 秒", desc: "", out: "延迟.mp4",
-        tpl: "ffmpeg -y -i 视频.mp4 -itsoffset 2 -i 视频.mp4 -map 0:v -map 1:a -c copy {输出}" }
+        tpl: "ffmpeg -y -i {输入1} -itsoffset 2 -i {输入1} -map 0:v -map 1:a -c copy {输出}" }
     ]
   },
   {
@@ -246,9 +257,17 @@ function build() {
       card.appendChild(ta);
       var btns = document.createElement("div");
       btns.className = "btns";
-      btns.appendChild(makeBtn("选文件", "pick", id, pick));
+      if (it.two) {
+        btns.appendChild(makeBtn("选视频", "pick", id + ":1", function (bid) { Android.pickFile(bid); }));
+        btns.appendChild(makeBtn("选音频", "pick", id + ":2", function (bid) { Android.pickFile(bid); }));
+      }
+      var bCopy = makeBtn("复制", "copy", id, copyCmd);
+      bCopy.classList.add("btn-copy-" + id);
+      if (!it.two) {
+        btns.appendChild(makeBtn("选文件", "pick", id, pick));
+      }
       btns.appendChild(makeBtn("执行", "exec", id, execCmd));
-      btns.appendChild(makeBtn("复制", "copy", id, copyCmd));
+      btns.appendChild(bCopy);
       card.appendChild(btns);
       app.appendChild(card);
       cards[id] = { ta: ta, item: it };
@@ -256,11 +275,24 @@ function build() {
   }
 }
 
+var FLASH_PEEK_MS = 100; // 这是完整 0.2s 动画的前半段：换色到位即执行操作，后半段由操作接管
+
 function makeBtn(label, cls, id, fn) {
   var b = document.createElement("button");
   b.className = cls;
   b.textContent = label;
-  b.onclick = function () { fn(id); };
+  // 该按钮的底色/文字色，用于「对换」动画
+  b.style.setProperty("--btn-cls", "var(--" + cls + ")");
+  b.onclick = function () {
+    if (b.dataset.pending === "1") { return; } // 连点只算一次
+    b.dataset.pending = "1";
+    b.classList.add("flash");
+    setTimeout(function () {
+      b.classList.remove("flash");
+      b.dataset.pending = "";
+      fn(id); // 换色到位后才执行（操作优先于后半段动画）
+    }, FLASH_PEEK_MS);
+  };
   return b;
 }
 
@@ -269,9 +301,23 @@ function pick(id) {
 }
 
 window.onFilePicked = function (id, path) {
-  var c = cards[id];
+  // 双输入卡片传的是 "id:1" / "id:2"
+  var slot = 0;
+  var key = id;
+  var sep = String(id).indexOf(":");
+  if (sep > 0) {
+    key = String(id).substring(0, sep);
+    slot = parseInt(String(id).substring(sep + 1), 10) || 0;
+  }
+  var c = cards[key];
   if (!c) return;
-  c.ta.value = c.ta.value.replace(/\{输入\}/g, path);
+  if (slot === 1) {
+    c.ta.value = c.ta.value.replace(/\{输入1\}/g, path);
+  } else if (slot === 2) {
+    c.ta.value = c.ta.value.replace(/\{输入2\}/g, path);
+  } else {
+    c.ta.value = c.ta.value.replace(/\{输入\}/g, path);
+  }
 };
 
 function finalCmd(id) {
@@ -283,12 +329,61 @@ function finalCmd(id) {
   return v;
 }
 
+/** 命令里是否有 App 无法确认存在的输入文件（占位符没替换、或写死的相对文件名） */
+function missingInput(cmd) {
+  // 1) 占位符没替换
+  if (cmd.indexOf("{输入}") >= 0 || cmd.indexOf("{输入1}") >= 0 || cmd.indexOf("{输入2}") >= 0) {
+    return "请先点「选文件」选择输入文件";
+  }
+  // 2) 写死的相对文件名（video.m4s / 视频.mp4 等）：App 的工作目录是输出目录，
+  //    这些文件通常在 B 站缓存或别的文件夹，直接跑必然「找不到文件」
+  var m = cmd.match(/-i\s+("?)([^"\s]+)\1/);
+  if (m) {
+    var f = m[2];
+    if (f.charAt(0) !== "/" && f.indexOf("$") < 0) {
+      return "命令里的 " + f + " 是相对文件名，请先点「选文件」换成实际路径";
+    }
+  }
+  return null;
+}
+
 function execCmd(id) {
-  Android.exec(finalCmd(id));
+  var cmd = finalCmd(id);
+  var miss = missingInput(cmd);
+  if (miss) { toast(miss); return; }
+  Android.exec(cmd);
+}
+
+/** 页面内轻提示，3s 后自动消失 */
+function toast(text) {
+  var t = document.getElementById("toast");
+  if (!t) {
+    t = document.createElement("div");
+    t.id = "toast";
+    document.body.appendChild(t);
+  }
+  t.textContent = text;
+  t.classList.add("show");
+  if (t._timer) { clearTimeout(t._timer); }
+  t._timer = setTimeout(function () { t.classList.remove("show"); }, 3000);
 }
 
 function copyCmd(id) {
-  Android.copyText(finalCmd(id));
+  var cmd0 = finalCmd(id);
+  // 复制不做拦截（复制下来自己改也行），但缺输入时提示一句
+  var miss0 = missingInput(cmd0);
+  Android.copyText(cmd0);
+  if (miss0) { toast(miss0); }
+  // 复制有反馈：按钮再用同样的对换动画闪一次（同样 0.2s、低优先级，不阻塞任何操作）
+  var b = document.querySelector('.btn-copy-' + id);
+  if (b && b.dataset.pending !== "1") {
+    b.dataset.pending = "1";
+    b.classList.add("flash");
+    setTimeout(function () {
+      b.classList.remove("flash");
+      b.dataset.pending = "";
+    }, FLASH_PEEK_MS);
+  }
 }
 
 build();

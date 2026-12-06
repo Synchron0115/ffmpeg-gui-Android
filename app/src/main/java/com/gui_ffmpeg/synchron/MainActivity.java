@@ -3,6 +3,7 @@ package com.gui_ffmpeg.synchron;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.DownloadManager;
 import android.content.ClipData;
 import android.content.ComponentName;
 import android.content.ContentResolver;
@@ -12,6 +13,8 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.database.Cursor;
+import android.net.ConnectivityManager;
+import android.net.NetworkInfo;
 import android.graphics.Paint;
 import android.net.Uri;
 import android.os.Bundle;
@@ -25,11 +28,13 @@ import android.provider.OpenableColumns;
 import android.view.View;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -41,8 +46,10 @@ import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Date;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
@@ -55,13 +62,15 @@ public class MainActivity extends Activity {
     private static final int REQ_FILE = 100;
     private static final int REQ_TREE = 101;
     private static final int REQ_MULTI = 102;
+    /** 打开「开源许可」页，返回后要重新停在「关于」 */
+    private static final int REQ_OSS = 401;
 
     private static final int ACT_NONE = 0;
     private static final int ACT_BILI_V = 1;
     private static final int ACT_BILI_A = 2;
     /** 反馈邮箱（关于 / 直接反馈共用） */
-    private static final String FEEDBACK_EMAIL = "2456562791@qq.com";
-    private static final String GITHUB_URL = "https://github.com/TXH0731/ffmpeg-gui-Android";
+    private static final String FEEDBACK_EMAIL = "Synchron0115@qq.com";
+    private static final String GITHUB_URL = "https://github.com/Synchron0115/ffmpeg-gui-Android";
 
     private static final int ACT_MUSIC_V = 3;
     private static final int ACT_MUSIC_A = 4;
@@ -78,6 +87,11 @@ public class MainActivity extends Activity {
     private TextView btnNewLog;
     /** 控制台是否跟随最新输出（用户主动往上翻时置 false，不再强制滚到底部） */
     private boolean logPinned = true;
+    /** 程序自己发起的滚动：这期间由 onScrollChange 算出来的「是否在底部」不作数，
+     *  否则 setText 引起的高度变化会被误判成用户往上翻，导致自动跟随失效 */
+    private boolean logAutoScrolling = false;
+    /** 上一次渲染完成后控制台是否停在底部：决定下一次追加要不要把内容往上顶 */
+    private boolean logWasAtBottom = true;
 
     /* ---------- 状态 ---------- */
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -90,6 +104,9 @@ public class MainActivity extends Activity {
     /** static：重建后恢复用户已选路径 */
     private static String sSelectedPath = null;
     private static String sSelectedFolder = null;
+
+    /** 从「开源许可」返回时是否要重新打开「关于」页 */
+    private boolean sReopenAboutOnResume = false;
 
     private java.io.OutputStreamWriter logWriter = null;
 
@@ -121,13 +138,16 @@ public class MainActivity extends Activity {
     private int pendingAction = ACT_NONE;
     private volatile Process curProcess = null;
     private static boolean selfTested = false;
+    /** 切换深浅色会重建 Activity：重建后自动回到「更多」页面，避免用户重新点一遍 */
+    private static boolean sReopenMoreAfterRecreate = false;
     private boolean ffmpegStarting = false;
 
-    /** 自检：把 ffmpeg 状态写入 /sdcard/Download/ffmpeg-gui/selftest.txt */
+    /** 自检：把 ffmpeg 状态写入 Log/self-test.log（与其他日志同目录） */
     private void selfTest() {
         StringBuilder sb = new StringBuilder();
+        final String selfTestPath = LOG_DIR + "/self-test.log";
         try {
-            java.io.File logf = new java.io.File("/sdcard/Download/ffmpeg-gui/selftest.txt");
+            java.io.File logf = new java.io.File(selfTestPath);
             logf.getParentFile().mkdirs();
             if (ffmpegBin == null) {
                 sb.append("ffmpegBin=null");
@@ -155,12 +175,16 @@ public class MainActivity extends Activity {
             while (c != null) { sb.append("\n  cause: ").append(c); c = c.getCause(); }
         }
         try {
-            java.io.FileOutputStream fos = new java.io.FileOutputStream(
-                    "/sdcard/Download/ffmpeg-gui/selftest.txt");
+            java.io.FileOutputStream fos = new java.io.FileOutputStream(selfTestPath);
             fos.write(sb.toString().getBytes("UTF-8"));
             fos.close();
+            // 旧版本的 selftest.txt 已废弃，迁移后删掉，避免同一份信息散落两处
+            java.io.File legacy = new java.io.File("/sdcard/Download/ffmpeg-gui/selftest.txt");
+            if (legacy.exists()) {
+                legacy.delete();
+            }
         } catch (Throwable ignored) { }
-        appLog("[自检] 结果已写入 selftest.txt");
+        appLog("[自检] 结果已写入 Log/self-test.log");
     }
 
     private void appLog(String m) {
@@ -175,6 +199,14 @@ public class MainActivity extends Activity {
         StrictMode.setVmPolicy(new StrictMode.VmPolicy.Builder().build());
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
+        // 版本号从包信息读取，避免布局里写死
+        try {
+            TextView tvVer = (TextView) findViewById(R.id.tvVersion);
+            if (tvVer != null) {
+                tvVer.setText("v" + getPackageManager().getPackageInfo(getPackageName(), 0).versionName);
+            }
+        } catch (Exception ignored) {
+        }
 
         tvInput = (TextView) findViewById(R.id.tvInput);
         tvStatus = (TextView) findViewById(R.id.tvStatus);
@@ -197,15 +229,21 @@ public class MainActivity extends Activity {
             svLog.setOnScrollChangeListener(new View.OnScrollChangeListener() {
                 @Override
                 public void onScrollChange(View v, int scrollX, int scrollY, int oldScrollX, int oldScrollY) {
-                    View child = svLog.getChildAt(0);
-                    if (child == null) {
+                    // 程序自己滚动产生的事件不改变「是否跟随」的判断
+                    if (logAutoScrolling) {
                         return;
                     }
-                    int bottomGap = child.getBottom() - (scrollY + svLog.getHeight());
-                    boolean atBottom = bottomGap <= (int) (8 * getResources().getDisplayMetrics().density);
-                    logPinned = atBottom;
-                    if (atBottom && btnNewLog != null && btnNewLog.getVisibility() == View.VISIBLE) {
-                        btnNewLog.setVisibility(View.GONE);
+                    // 用户手动滚动时同步更新「当前是否在底部」，供下一次追加判断
+                    logWasAtBottom = isConsoleAtBottom();
+                    if (logWasAtBottom) {
+                        // 用户自己滚回底部：恢复自动跟随
+                        logPinned = true;
+                        if (btnNewLog != null && btnNewLog.getVisibility() == View.VISIBLE) {
+                            btnNewLog.setVisibility(View.GONE);
+                        }
+                    } else if (scrollY < oldScrollY) {
+                        // 只有「真正往上翻」才停止跟随；内容变高（scrollY 不变或变大）不算
+                        logPinned = false;
                     }
                 }
             });
@@ -350,7 +388,7 @@ public class MainActivity extends Activity {
         btnClear.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                showMoreMenu();
+                showMorePanel();
             }
         });
         btnHelp.setOnClickListener(new View.OnClickListener() {
@@ -385,8 +423,22 @@ public class MainActivity extends Activity {
             });
         }
 
+        installButtonFlash(findViewById(android.R.id.content));
+
         ensurePermissions();
         checkIntent(getIntent());
+
+        if (sReopenMoreAfterRecreate) {
+            sReopenMoreAfterRecreate = false;
+            ui.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    if (!isFinishing()) {
+                        showMorePanel();
+                    }
+                }
+            }, 250);
+        }
     }
 
     @Override
@@ -461,7 +513,7 @@ public class MainActivity extends Activity {
                     ui.post(new Runnable() {
                         @Override
                         public void run() {
-                            setStatus("状态：就绪 · 可选文件后用上方按钮，或点底部「ffmpeg指令集大全」");
+                            setStatus("状态：就绪 · 可选文件后用上方按钮，或点底部「FFmpeg常用指令集」");
                             if (!selfTested) {
                                 selfTested = true;
                                 selfTest();
@@ -507,6 +559,19 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        // 从「开源许可」返回：重新停在「关于」页（不依赖返回结果是否 OK）
+        if (requestCode == REQ_OSS) {
+            if (sReopenAboutOnResume) {
+                sReopenAboutOnResume = false;
+                ui.postDelayed(new Runnable() {
+                    @Override
+                    public void run() {
+                        showAboutMenu();
+                    }
+                }, 120);
+            }
+            return;
+        }
         if (resultCode != RESULT_OK || data == null) {
             return;
         }
@@ -765,34 +830,29 @@ public class MainActivity extends Activity {
         }).start();
     }
 
-    /** 属性信息生成后的提示：完整路径 + 查看/打开文件夹 */
+    /** 属性信息生成后的提示：完整路径 + 查看/分享（同款面板） */
     private void showInfoDialog(String name, final File mdFile, boolean ok) {
         if (isFinishing()) {
             return;
         }
-        new AlertDialog.Builder(this)
-                .setTitle(ok ? "属性信息已生成" : "属性信息已生成（未解析到音视频流）")
-                .setMessage("文件：" + name + "\n\n已输出至：\n\n" + mdFile.getAbsolutePath()
-                        + (ok ? "" : "\n\n注意：该文件未解析到音视频流，"
-                        + "可能不是有效的媒体文件。"))
-                .setPositiveButton("查看", new DialogInterface.OnClickListener() {
+        showResultPanel(ok ? "属性信息已生成" : "属性信息已生成（未解析到音视频流）",
+                name,
+                "已输出至：\n" + mdFile.getAbsolutePath()
+                        + (ok ? "" : "\n\n注意：该文件未解析到音视频流，可能不是有效的媒体文件。"),
+                new String[]{"查看", "分享文件"}, null, new PanelAction() {
                     @Override
-                    public void onClick(DialogInterface d, int w) {
-                        Intent i = new Intent(MainActivity.this, MdActivity.class);
-                        i.putExtra("md_file", mdFile.getAbsolutePath());
-                        i.putExtra("title", mdFile.getName());
-                        i.putExtra("dark", isNight());
-                        startActivity(i);
+                    public void run(int which) {
+                        if (which == 0) {
+                            Intent i = new Intent(MainActivity.this, MdActivity.class);
+                            i.putExtra("md_file", mdFile.getAbsolutePath());
+                            i.putExtra("title", mdFile.getName());
+                            i.putExtra("dark", isNight());
+                            startActivity(i);
+                        } else {
+                            shareFile(mdFile);
+                        }
                     }
-                })
-                .setNeutralButton("分享文件", new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface d, int w) {
-                        shareFile(mdFile);
-                    }
-                })
-                .setNegativeButton("关闭", null)
-                .show();
+                });
     }
 
     /** 是否处于系统深色模式 */
@@ -1105,6 +1165,12 @@ public class MainActivity extends Activity {
     }
 
     private void doBiliMerge() {
+        if (biliVideo == null || biliAudio == null) {
+            logError("B站合成：视频或音频文件缺失，已中止");
+            setStatus("B站合成失败：文件缺失，请重新选择");
+            toast("请先选好视频和音频文件");
+            return;
+        }
         List<String> cmd = newCmd();
         cmd.addAll(Arrays.asList("-i", biliVideo, "-i", biliAudio, "-c", "copy"));
         File out = uniqueFile(new File(OUT_DIR, "B站合成_" + ts() + ".mp4"));
@@ -1125,6 +1191,12 @@ public class MainActivity extends Activity {
     private void doMusicMix() {
         final String video = musicVideo;
         final String audio = musicAudio;
+        if (video == null || audio == null) {
+            logError("加背景音：视频或背景音乐缺失，已中止");
+            setStatus("加背景音失败：文件缺失，请重新选择");
+            toast("请先选好视频和背景音乐");
+            return;
+        }
         setStatus("加背景音：正在检查视频文件…");
         new Thread(new Runnable() {
             @Override
@@ -1330,9 +1402,12 @@ public class MainActivity extends Activity {
         } else {
             cmdStr = s;
         }
-        appendLog("[执行] " + cmdStr);
+        // 具体命令由 syncRun 统一回显（[信息] 执行命令），这里不再重复打一遍
         running = true;
         startLogFile("自定义");
+        // 记录执行前输出目录里已有的文件，执行完只把「新产生的」当成输出，
+        // 不能把整个目录当文件弹出来（否则「分享文件」会把整个 ffmpeg-gui 文件夹分享出去）
+        final java.util.Set<String> before = listOutDir();
         new Thread(new Runnable() {
             @Override
             public void run() {
@@ -1340,12 +1415,20 @@ public class MainActivity extends Activity {
                 running = false;
                 closeLogFile();
                 final int c = code;
+                final File produced = newestNewFile(before);
                 ui.post(new Runnable() {
                     @Override
                     public void run() {
-                        setStatus(c == 0 ? "完成（退出码 0）" : "结束（退出码 " + c + "，见日志）");
-                        if (c == 0) {
-                            showOutputDialog(new File(OUT_DIR));
+                        if (c != 0) {
+                            setStatus("结束（退出码 " + c + "，见日志）");
+                            return;
+                        }
+                        if (produced != null) {
+                            setStatus("完成：" + produced.getAbsolutePath() + "  (" + human(produced.length()) + ")");
+                            showOutputDialog(produced);
+                        } else {
+                            // 没有新文件（查信息 / 列编码器这类），结果在控制台里
+                            setStatus("完成（退出码 0）· 结果见上方控制台");
                         }
                     }
                 });
@@ -1423,9 +1506,44 @@ public class MainActivity extends Activity {
         });
     }
 
+    /** 把命令参数拼成一行可读文本，含空格的参数加双引号 */
+    private String joinCmd(List<String> cmd) {
+        StringBuilder sb = new StringBuilder();
+        for (String a : cmd) {
+            if (sb.length() > 0) {
+                sb.append(' ');
+            }
+            if (a == null) {
+                continue;
+            }
+            if (a.indexOf(' ') >= 0 || a.indexOf('"') >= 0) {
+                sb.append('"').append(a.replace("\"", "\\\"")).append('"');
+            } else {
+                sb.append(a);
+            }
+        }
+        return sb.toString();
+    }
+
     private int syncRun(List<String> cmd) {
         try {
+            // 回显实际执行的命令：反馈日志里光有「退出码=1」无法定位问题
+            appendLog("[信息] 执行命令：" + joinCmd(cmd));
             ProcessBuilder pb = new ProcessBuilder(cmd);
+            // 工作目录设为输出目录：指令集里的模板用的是 video.m4s / 视频.mp4 这类相对路径，
+            // 不设的话会落在 App 私有目录，必然「No such file or directory」。
+            // 注意：不能用 isDirectory() 当开关——存储权限未就绪/路径不可见时会返回 false，
+            // 那样就悄悄退化成 App 私有目录，问题依旧。这里直接设，真设不上再兜底。
+            File wd = new File(OUT_DIR);
+            try {
+                if (!wd.isDirectory()) {
+                    wd.mkdirs();
+                }
+                pb.directory(wd);
+            } catch (Exception e1) {
+                logWarn("设置工作目录失败：" + e1);
+            }
+            appendLog("[信息] 工作目录：" + pb.directory());
             pb.redirectErrorStream(true);
             Process p = pb.start();
             curProcess = p;
@@ -1475,48 +1593,77 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** 生成文件后的提示：完整路径 + 打开文件夹/复制路径 */
+    /** 输出目录里现有文件的文件名集合（用于判断本次执行新增了什么） */
+    private java.util.Set<String> listOutDir() {
+        java.util.Set<String> set = new java.util.HashSet<String>();
+        File dir = new File(OUT_DIR);
+        File[] fs = dir.listFiles();
+        if (fs != null) {
+            for (File f : fs) {
+                set.add(f.getName());
+            }
+        }
+        return set;
+    }
+
+    /** 本次执行新产生的最新文件；没有新增返回 null */
+    private File newestNewFile(java.util.Set<String> before) {
+        File dir = new File(OUT_DIR);
+        File[] fs = dir.listFiles();
+        if (fs == null) {
+            return null;
+        }
+        File best = null;
+        for (File f : fs) {
+            if (!f.isFile()) {
+                continue;
+            }
+            if (before.contains(f.getName())) {
+                continue;
+            }
+            if (best == null || f.lastModified() > best.lastModified()) {
+                best = f;
+            }
+        }
+        return best;
+    }
+
+    /** 生成文件后的提示：完整路径 + 分享/复制路径（同款面板） */
     private void showOutputDialog(final File out) {
         if (isFinishing()) {
             return;
         }
-        String msg = "已输出至：\n\n" + out.getAbsolutePath()
-                + "\n\n所在文件夹：\n" + OUT_DIR + "/";
-        new AlertDialog.Builder(this)
-                .setTitle("已输出")
-                .setMessage(msg)
-                .setPositiveButton("分享文件", new DialogInterface.OnClickListener() {
+        if (out == null || !out.isFile()) {
+            // 只对具体文件提供「分享文件」，目录没有可分享的实体
+            return;
+        }
+        showResultPanel("已输出", out.getName(),
+                "已输出至：\n" + out.getAbsolutePath() + "\n\n所在文件夹：\n" + OUT_DIR + "/",
+                new String[]{"分享文件", "复制路径"}, null, new PanelAction() {
                     @Override
-                    public void onClick(DialogInterface d, int w) {
-                        shareFile(out);
+                    public void run(int which) {
+                        if (which == 0) {
+                            shareFile(out);
+                        } else {
+                            copyToClipboard(out.getAbsolutePath());
+                            toast("路径已复制");
+                        }
                     }
-                })
-                .setNeutralButton("复制路径", new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface d, int w) {
-                        copyToClipboard(out.getAbsolutePath());
-                        toast("路径已复制");
-                    }
-                })
-                .setNegativeButton("确定", null)
-                .show();
+                });
     }
 
     private void showBatchDialog(int total, int ok) {
         if (isFinishing()) {
             return;
         }
-        new AlertDialog.Builder(this)
-                .setTitle("批量处理完成")
-                .setMessage("成功 " + ok + " / " + total + " 个\n\n输出至：\n" + OUT_DIR + "/")
-                .setPositiveButton("打开文件夹", new DialogInterface.OnClickListener() {
+        showResultPanel("批量处理完成", "成功 " + ok + " / " + total + " 个",
+                "输出至：\n" + OUT_DIR + "/",
+                new String[]{"打开文件夹"}, null, new PanelAction() {
                     @Override
-                    public void onClick(DialogInterface d, int w) {
+                    public void run(int which) {
                         openOutputFolder();
                     }
-                })
-                .setNegativeButton("确定", null)
-                .show();
+                });
     }
 
     /**
@@ -1534,6 +1681,11 @@ public class MainActivity extends Activity {
     private void shareFile(File f) {
         if (f == null || !f.exists()) {
             toast("文件不存在");
+            return;
+        }
+        // 只分享文件，绝不分享目录（曾经把整个 ffmpeg-gui 文件夹丢进分享面板）
+        if (f.isDirectory()) {
+            toast("不能分享文件夹，请分享具体文件");
             return;
         }
         try {
@@ -1692,110 +1844,635 @@ public class MainActivity extends Activity {
 
     /* ---------- 日志功能：分级 / 采集 / 打包 ---------- */
 
-    /** 「更多」一级菜单（v3.1）：外观 / 日志与反馈 / 关于 */
-    private void showMoreMenu() {
-        String[] items = {
-                "深色模式（当前：" + ThemeUtil.MODE_NAMES[ThemeUtil.getMode(this)] + "）",
-                "日志与反馈",
-                "关于"
-        };
-        new AlertDialog.Builder(this)
-                .setTitle("更多")
-                .setItems(items, new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface d, int which) {
-                        if (which == 0) {
-                            showThemePicker();
-                        } else if (which == 1) {
-                            showLogMenu();
-                        } else {
-                            showAboutMenu();
-                        }
-                    }
-                })
-                .setNegativeButton("关闭", null)
-                .show();
+    /** 主题色（自定义 attr）取值 */
+    private int tp(int attr) {
+        android.util.TypedValue tv = new android.util.TypedValue();
+        getTheme().resolveAttribute(attr, tv, true);
+        return tv.data;
     }
 
-    /** 深色模式：深色 / 浅色 / 跟随系统 */
+    private int dp(int v) {
+        return (int) (v * getResources().getDisplayMetrics().density + 0.5f);
+    }
+
+    /** 按钮闪变动画时长：0.2s */
+    private static final long FLASH_MS = 200L;
+    /** 面板淡入淡出时长：0.2s */
+    private static final long PANEL_FADE_MS = 200L;
+    /** 整块闪变（底色 + 文字一起渐变） */
+    private static final int FLASH_FULL = 0;
+    /** 只闪文字、不加底色（返回键用） */
+    private static final int FLASH_TEXT = 1;
+    /** 文字色与底色对换再换回（取消键这种不同色系的按钮用） */
+    private static final int FLASH_SWAP = 2;
+    /** 点按后先让按钮闪出目标样式的时长（0.1s），到点再执行操作：
+     *  操作优先于「播放完整动画」，所以后半段由操作接管（被切走也不会残留样式）。 */
+    private static final long FLASH_PEEK_MS = 100L;
+
+    /** 按钮的闪变参数：对比度方向、动画样态、被打断时的还原信息 */
+    private static final class FlashSpec {
+        final boolean high;
+        final int mode;
+        android.animation.Animator anim;
+        boolean pending;
+
+        FlashSpec(boolean high, int mode) {
+            this.high = high;
+            this.mode = mode;
+        }
+    }
+
+    /** 和首页同款的按钮（横向成对，weight=1） */
+    private Button panelButton(String text, int bgRes, int colorAttr) {
+        return panelButton(text, bgRes, colorAttr, FLASH_FULL);
+    }
+
+    /** 和首页同款的按钮，可指定闪变样态（FLASH_FULL / FLASH_TEXT） */
+    private Button panelButton(String text, int bgRes, int colorAttr, int flashMode) {
+        Button b = new Button(this);
+        b.setTag(new FlashSpec(colorAttr == R.attr.cBtnPrimaryText, flashMode));
+        b.setText(text);
+        b.setTextSize(13);
+        b.setAllCaps(false);
+        b.setTextColor(tp(colorAttr));
+        b.setBackgroundResource(bgRes);
+        b.setMinHeight(0);
+        b.setMinWidth(0);
+        b.setStateListAnimator(null);
+        b.setPadding(dp(4), 0, dp(4), 0);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(46), 1f);
+        lp.setMargins(dp(5), dp(5), dp(5), dp(5));
+        b.setLayoutParams(lp);
+        attachFlash(b);
+        return b;
+    }
+
+    private interface PanelAction {
+        void run(int index);
+    }
+
+    /**
+     * 按钮点击闪变：低对比度按钮渐变成高对比度再变回来，高对比度按钮反之；
+     * 返回键只闪文字、不加底色。全程 0.2s，优先级最低——不阻塞点击本身，
+     * 弹窗/页面切换等操作照常立即执行，动画没播完被切走也不留错乱样式。
+     */
+    private void flashButton(final Button b) {
+        Object tag = b.getTag();
+        final FlashSpec spec = tag instanceof FlashSpec
+                ? (FlashSpec) tag : new FlashSpec(false, FLASH_FULL);
+        // 打断上一次未播完的动画：cancel 会先走 onAnimationEnd 把样式还原
+        if (spec.anim != null && spec.anim.isRunning()) {
+            spec.anim.cancel();
+        }
+
+        final android.graphics.drawable.Drawable origBg = b.getBackground();
+        final int origText = b.getCurrentTextColor();
+
+        final int lowBg = tp(R.attr.cBtnMuted);
+        final int highBg = tp(R.attr.cBtnPrimary);
+        final int lowText = tp(R.attr.cBtnMutedText);
+        final int highText = tp(R.attr.cBtnPrimaryText);
+        final int accent = tp(R.attr.cAccent);
+        final boolean textOnly = spec.mode == FLASH_TEXT;
+        final int fromBg;
+        final int toBg;
+        final int fromText;
+        final int toText;
+        if (textOnly) {
+            fromBg = 0;
+            toBg = 0;
+            fromText = origText;
+            toText = accent;
+        } else if (spec.mode == FLASH_SWAP) {
+            // 高对比度 = 常态按钮的文字色与底色对换（红底白字 ↔ 白底红字）
+            fromBg = tp(R.attr.cBtnDanger);
+            toBg = tp(R.attr.cBtnDangerText);
+            fromText = tp(R.attr.cBtnDangerText);
+            toText = tp(R.attr.cBtnDanger);
+        } else {
+            fromBg = spec.high ? highBg : lowBg;
+            toBg = spec.high ? lowBg : highBg;
+            fromText = spec.high ? highText : lowText;
+            toText = spec.high ? lowText : highText;
+        }
+
+        final android.graphics.drawable.GradientDrawable flashBg;
+        if (textOnly) {
+            // 不加底色：背景完全不动，只让文字颜色渐变
+            flashBg = null;
+        } else {
+            flashBg = new android.graphics.drawable.GradientDrawable();
+            flashBg.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
+            flashBg.setCornerRadius(dp(12));
+            flashBg.setColor(fromBg);
+            b.setBackground(flashBg);
+        }
+        b.setTextColor(fromText);
+
+        final android.animation.ArgbEvaluator ev = new android.animation.ArgbEvaluator();
+        android.animation.ValueAnimator va = android.animation.ValueAnimator.ofFloat(0f, 1f);
+        va.setDuration(FLASH_MS);
+        va.setInterpolator(new android.view.animation.LinearInterpolator());
+        va.addUpdateListener(new android.animation.ValueAnimator.AnimatorUpdateListener() {
+            @Override
+            public void onAnimationUpdate(android.animation.ValueAnimator a) {
+                float t = a.getAnimatedFraction();
+                float phase = t <= 0.5f ? t * 2f : (1f - t) * 2f;
+                if (flashBg != null) {
+                    flashBg.setColor((Integer) ev.evaluate(phase, fromBg, toBg));
+                }
+                b.setTextColor((Integer) ev.evaluate(phase, fromText, toText));
+            }
+        });
+        va.addListener(new android.animation.AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(android.animation.Animator a) {
+                // 页面已切走时按钮可能被回收，还原样式没有意义，直接放手
+                if (b.isAttachedToWindow()) {
+                    b.setBackground(origBg);
+                    b.setTextColor(origText);
+                }
+                if (spec.anim == a) {
+                    spec.anim = null;
+                }
+            }
+        });
+        spec.anim = va;
+        va.start();
+    }
+
+    /**
+     * 给按钮挂上闪变动画 + 延后执行点击：
+     * 按下不消费事件，抬起时先启动闪变（0.1s 渐变到目标样式再往回走），
+     * FLASH_PEEK_MS 后才把点击交给按钮的 OnClickListener。
+     * 这样页面切换/弹窗不会立刻把按钮换掉导致「看不到动画」，
+     * 同时操作只等前半段、不等完整动画（动画优先级最低，后半段由操作接管）。
+     * 滑动列表时抬起不算点击，不误闪也不误触发。
+     */
+    private void attachFlash(final Button b) {
+        final int slop = android.view.ViewConfiguration.get(this).getScaledTouchSlop();
+        final float[] down = new float[2];
+        b.setOnTouchListener(new View.OnTouchListener() {
+            @Override
+            public boolean onTouch(View v, android.view.MotionEvent e) {
+                Object tag = b.getTag();
+                final FlashSpec spec = tag instanceof FlashSpec ? (FlashSpec) tag : null;
+                int action = e.getActionMasked();
+                if (action == android.view.MotionEvent.ACTION_DOWN) {
+                    down[0] = e.getX();
+                    down[1] = e.getY();
+                    return false;
+                }
+                if (action == android.view.MotionEvent.ACTION_CANCEL) {
+                    v.setPressed(false);
+                    return false;
+                }
+                if (action != android.view.MotionEvent.ACTION_UP) {
+                    return false;
+                }
+                boolean inView = e.getX() >= 0 && e.getX() <= v.getWidth()
+                        && e.getY() >= 0 && e.getY() <= v.getHeight();
+                boolean notScroll = Math.abs(e.getX() - down[0]) <= slop
+                        && Math.abs(e.getY() - down[1]) <= slop;
+                if (!inView || !notScroll) {
+                    v.setPressed(false);
+                    return false;
+                }
+                v.setPressed(false);
+                if (!v.isEnabled()) {
+                    return false;
+                }
+                if (spec == null) {
+                    flashButton(b);
+                    return false;
+                }
+                if (spec.pending) {
+                    return true; // 已在等执行，忽略连点
+                }
+                flashButton(b);
+                spec.pending = true;
+                v.postDelayed(new Runnable() {
+                    @Override
+                    public void run() {
+                        spec.pending = false;
+                        // 这 0.1s 里页面可能已被切走/面板已关：按钮不在可见窗口上就别执行，
+                        // 否则会在已关闭的页面上误触发操作
+                        if (!b.isAttachedToWindow() || !b.isShown()) {
+                            return;
+                        }
+                        b.performClick();
+                    }
+                }, FLASH_PEEK_MS);
+                return true; // 消费抬起事件，避免立即触发点击
+            }
+        });
+    }
+
+    /** 遍历首页视图，标记对比度并挂动画：主按钮/危险按钮算高对比度 */
+    private void installButtonFlash(View root) {
+        if (root instanceof Button) {
+            Button b = (Button) root;
+            int id = b.getId();
+            boolean high = id == R.id.btnPick || id == R.id.btnRun;
+            int mode = id == R.id.btnCancel ? FLASH_SWAP : FLASH_FULL;
+            b.setTag(new FlashSpec(high, mode));
+            attachFlash(b);
+        } else if (root instanceof android.view.ViewGroup) {
+            android.view.ViewGroup g = (android.view.ViewGroup) root;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                installButtonFlash(g.getChildAt(i));
+            }
+        }
+    }
+
+    private View panelGap(int h) {
+        View v = new View(this);
+        v.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, h));
+        return v;
+    }
+
+    /** 圆角面板根：标题 + 副标题，内容往随后的 card 里加 */
+    private LinearLayout panelRoot(String title, String subtitle) {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundResource(R.drawable.bg_dialog_panel);
+        int pad = dp(16);
+        root.setPadding(pad, pad, pad, pad);
+
+        TextView t = new TextView(this);
+        t.setText(title);
+        t.setTextSize(21);
+        t.setTypeface(null, android.graphics.Typeface.BOLD);
+        t.setTextColor(tp(R.attr.cTextMain));
+        root.addView(t);
+
+        if (subtitle != null && subtitle.length() > 0) {
+            TextView st = new TextView(this);
+            st.setText(subtitle);
+            st.setTextSize(10);
+            st.setTextColor(tp(R.attr.cTextSecondary));
+            st.setPadding(0, dp(2), 0, dp(10));
+            root.addView(st);
+        } else {
+            root.addView(panelGap(dp(10)));
+        }
+        return root;
+    }
+
+    /** 首页同款卡片 */
+    private LinearLayout panelCard(LinearLayout root) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackgroundResource(R.drawable.bg_card);
+        int cpad = dp(7);
+        card.setPadding(cpad, cpad, cpad, cpad);
+        root.addView(card);
+        return card;
+    }
+
+    private LinearLayout panelRow(LinearLayout parent) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        parent.addView(row);
+        return row;
+    }
+
+    /** 占位块：让奇数个选项的最后一个按钮保持半宽，和首页网格对齐 */
+    private View panelSpacer() {
+        View v = new View(this);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(46), 1f);
+        lp.setMargins(dp(5), dp(5), dp(5), dp(5));
+        v.setLayoutParams(lp);
+        return v;
+    }
+
+    /** 两列排布的选项按钮 */
+    private void panelItems(LinearLayout card, String[] items, final PanelAction action) {
+        panelItemsStyled(card, items, null, action);
+    }
+
+    /**
+     * 两列排布的选项按钮，可逐项指定背景样式（null=全部低对比度）。
+     * 高对比度用 bg_btn_primary，其余用 bg_btn_muted。
+     */
+    private void panelItemsStyled(LinearLayout card, String[] items, int[] bgRes,
+                                  final PanelAction action) {
+        LinearLayout row = null;
+        for (int i = 0; i < items.length; i++) {
+            if (i % 2 == 0) {
+                row = panelRow(card);
+            }
+            final int idx = i;
+            boolean primary = bgRes != null && bgRes[i] == R.drawable.bg_btn_primary;
+            Button b = panelButton(items[i],
+                    primary ? R.drawable.bg_btn_primary : R.drawable.bg_btn_muted,
+                    primary ? R.attr.cBtnPrimaryText : R.attr.cBtnMutedText);
+            b.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    action.run(idx);
+                }
+            });
+            row.addView(b);
+        }
+        if (row != null && items.length % 2 == 1) {
+            row.addView(panelSpacer());
+        }
+    }
+
+    private TextView panelMessage(String text) {
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextSize(12);
+        tv.setTextColor(tp(R.attr.cTextMain));
+        tv.setPadding(dp(8), dp(8), dp(8), dp(4));
+        return tv;
+    }
+
+    /** 底部「返回」：有上一级就原位切回上一级，否则淡出关闭面板 */
+    private void panelBack(LinearLayout root, final AlertDialog[] ref, final Runnable onBack) {
+        LinearLayout row = panelRow(root);
+        Button b = panelButton("返回", R.drawable.bg_btn_muted, R.attr.cBtnMutedText, FLASH_TEXT);
+        b.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (onBack != null) {
+                    onBack.run();
+                } else {
+                    panelDismiss(null);
+                }
+            }
+        });
+        row.addView(b);
+    }
+
+    /** 当前面板窗口：页面间切换时复用同一个窗口，做到原位淡入淡出 */
+    private AlertDialog panelDialog = null;
+
+    /** 显示/切换圆角面板（窗口透明，圆角由 bg_dialog_panel 决定，左右留边） */
+    private AlertDialog panelShow(LinearLayout root) {
+        if (panelDialog != null && panelDialog.isShowing()) {
+            // 复用同一个窗口：只换内容，窗口位置不变，内容淡入
+            panelDialog.setContentView(root);
+            root.setAlpha(0f);
+            root.animate().alpha(1f).setDuration(PANEL_FADE_MS).start();
+            return panelDialog;
+        }
+        final AlertDialog dialog = new AlertDialog.Builder(this).setView(root).create();
+        dialog.setOnShowListener(new DialogInterface.OnShowListener() {
+            @Override
+            public void onShow(DialogInterface d) {
+                android.view.Window w = dialog.getWindow();
+                if (w == null) {
+                    return;
+                }
+                w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(
+                        android.graphics.Color.TRANSPARENT));
+                int width = (int) (getResources().getDisplayMetrics().widthPixels * 0.88f);
+                w.setLayout(width, android.view.WindowManager.LayoutParams.WRAP_CONTENT);
+            }
+        });
+        dialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
+            @Override
+            public void onDismiss(DialogInterface d) {
+                if (panelDialog == dialog) {
+                    panelDialog = null;
+                }
+            }
+        });
+        dialog.show();
+        panelDialog = dialog;
+        root.setAlpha(0f);
+        root.animate().alpha(1f).setDuration(PANEL_FADE_MS).start();
+        return dialog;
+    }
+
+    /** 关闭面板（内容淡出后关窗），再执行后续动作 */
+    private void panelDismiss(final Runnable after) {
+        final AlertDialog d = panelDialog;
+        if (d == null || !d.isShowing()) {
+            if (after != null) {
+                after.run();
+            }
+            return;
+        }
+        android.view.View content = d.getWindow() == null ? null : d.getWindow().getDecorView();
+        if (content != null) {
+            content.animate().alpha(0f).setDuration(PANEL_FADE_MS).withEndAction(new Runnable() {
+                @Override
+                public void run() {
+                    d.dismiss();
+                    if (after != null) {
+                        after.run();
+                    }
+                }
+            }).start();
+        } else {
+            d.dismiss();
+            if (after != null) {
+                after.run();
+            }
+        }
+    }
+
+    private Runnable toMore() {
+        return new Runnable() {
+            @Override
+            public void run() {
+                showMorePanel();
+            }
+        };
+    }
+
+    private Runnable toLog() {
+        return new Runnable() {
+            @Override
+            public void run() {
+                showLogMenu();
+            }
+        };
+    }
+
+    private Runnable toAbout() {
+        return new Runnable() {
+            @Override
+            public void run() {
+                showAboutMenu();
+            }
+        };
+    }
+
+    /** 通用「一列选项」面板：点选后关闭本期面板，再执行 action */
+    private void showActionsPanel(String title, String subtitle, String[] labels,
+                                  Runnable onBack, final PanelAction action) {
+        final AlertDialog[] ref = new AlertDialog[1];
+        LinearLayout root = panelRoot(title, subtitle);
+        LinearLayout card = panelCard(root);
+        panelItems(card, labels, new PanelAction() {
+            @Override
+            public void run(int index) {
+                action.run(index);
+            }
+        });
+        panelBack(root, ref, onBack);
+        ref[0] = panelShow(root);
+    }
+
+    /** 通用「结果」面板：说明文字 + 按钮 + 返回 */
+    private void showResultPanel(String title, String subtitle, String message,
+                                 String[] btnLabels, Runnable onBack, final PanelAction action) {
+        showResultPanelStyled(title, subtitle, message, btnLabels, null, onBack, action);
+    }
+
+    private void showResultPanelStyled(String title, String subtitle, String message,
+                                       String[] btnLabels, int[] btnStyles,
+                                       Runnable onBack, final PanelAction action) {
+        final AlertDialog[] ref = new AlertDialog[1];
+        LinearLayout root = panelRoot(title, subtitle);
+        LinearLayout card = panelCard(root);
+        if (message != null && message.length() > 0) {
+            card.addView(panelMessage(message));
+        }
+        panelItemsStyled(card, btnLabels, btnStyles, new PanelAction() {
+            @Override
+            public void run(int index) {
+                action.run(index);
+            }
+        });
+        panelBack(root, ref, onBack);
+        ref[0] = panelShow(root);
+    }
+
+    /** 「更多」页面：与首页同一套圆角卡片 + 按钮 */
+    private void showMorePanel() {
+        final AlertDialog[] ref = new AlertDialog[1];
+        LinearLayout root = panelRoot("更多", "外观 / 日志与反馈 / 检查更新 / 关于");
+        LinearLayout card = panelCard(root);
+
+        LinearLayout row1 = panelRow(card);
+        Button bTheme = panelButton("深色模式 · " + ThemeUtil.MODE_NAMES[ThemeUtil.getMode(this)],
+                R.drawable.bg_btn_muted, R.attr.cBtnMutedText);
+        bTheme.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showThemePicker();
+            }
+        });
+        row1.addView(bTheme);
+        Button bLog = panelButton("日志与反馈", R.drawable.bg_btn_muted, R.attr.cBtnMutedText);
+        bLog.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showLogMenu();
+            }
+        });
+        row1.addView(bLog);
+
+        LinearLayout row2 = panelRow(card);
+        Button bUpdate = panelButton("检查更新", R.drawable.bg_btn_muted, R.attr.cBtnMutedText);
+        bUpdate.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                checkUpdate(true, toMore());
+            }
+        });
+        row2.addView(bUpdate);
+        Button bAbout = panelButton("关于", R.drawable.bg_btn_muted, R.attr.cBtnMutedText);
+        bAbout.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showAboutMenu();
+            }
+        });
+        row2.addView(bAbout);
+
+        panelBack(root, ref, null);
+        ref[0] = panelShow(root);
+    }
+
+    /** 深色模式（同款面板） */
     private void showThemePicker() {
         final int current = ThemeUtil.getMode(this);
-        new AlertDialog.Builder(this)
-                .setTitle("深色模式")
-                .setSingleChoiceItems(ThemeUtil.MODE_NAMES, current,
-                        new DialogInterface.OnClickListener() {
-                            @Override
-                            public void onClick(DialogInterface d, int which) {
-                                d.dismiss();
-                                if (which == current) {
-                                    return;
-                                }
-                                ThemeUtil.setMode(MainActivity.this, which);
-                                recreate();
-                            }
-                        })
-                .setNegativeButton("取消", null)
-                .show();
+        String[] labels = new String[ThemeUtil.MODE_NAMES.length];
+        for (int i = 0; i < labels.length; i++) {
+            labels[i] = (i == current ? "✓ " : "") + ThemeUtil.MODE_NAMES[i];
+        }
+        showActionsPanel("深色模式", "选择后立即生效", labels, toMore(), new PanelAction() {
+            @Override
+            public void run(int which) {
+                if (which == current) {
+                    showMorePanel();
+                    return;
+                }
+                ThemeUtil.setMode(MainActivity.this, which);
+                sReopenMoreAfterRecreate = true;
+                recreate();
+            }
+        });
     }
 
-    /** 「关于」：开源许可 / 邮箱 / GitHub */
+    /** 「关于」（同款面板） */
     private void showAboutMenu() {
-        String[] items = {
-                "开源许可与第三方声明",
-                "联系作者：" + FEEDBACK_EMAIL,
-                "GitHub 仓库",
-                "版本：v" + appVersion()
-        };
-        new AlertDialog.Builder(this)
-                .setTitle("关于")
-                .setItems(items, new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface d, int which) {
-                        if (which == 0) {
+        String[] labels = {"开源许可", "复制作者邮箱", "GitHub 仓库", "检查更新"};
+        showActionsPanel("关于", "版本 v" + appVersion(), labels, toMore(), new PanelAction() {
+            @Override
+            public void run(int which) {
+                if (which == 0) {
+                    // 先在原位淡出面板再打开许可页；返回时 onActivityResult 会重新停在「关于」
+                    panelDismiss(new Runnable() {
+                        @Override
+                        public void run() {
                             showOssNotice();
-                        } else if (which == 1) {
-                            openEmail("[FFmpeg GUI v" + appVersion() + "] 反馈",
-                                    buildFeedbackBody(null, null));
-                        } else if (which == 2) {
+                        }
+                    });
+                } else if (which == 1) {
+                    copyToClipboard(FEEDBACK_EMAIL);
+                    toast("邮箱已复制：" + FEEDBACK_EMAIL);
+                } else if (which == 2) {
+                    panelDismiss(new Runnable() {
+                        @Override
+                        public void run() {
                             openUrl(GITHUB_URL);
                         }
-                    }
-                })
-                .setNegativeButton("关闭", null)
-                .show();
+                    });
+                } else {
+                    checkUpdate(true, toAbout());
+                }
+            }
+        });
     }
 
-    /** 「日志与反馈」二级菜单 */
+    /** 「日志与反馈」（同款面板） */
     private void showLogMenu() {
-        String[] items = {
-                sCapturing ? "日志分级（采集中锁定：调试）"
-                        : "日志分级（当前：" + LOG_LEVEL_NAMES[logLevel] + "）",
-                sCapturing ? "结束采集调试信息" : "采集调试信息（开始记录操作）",
-                "打包调试信息与问题",
+        String[] labels = {
+                sCapturing ? "日志分级（锁定：调试）" : "日志分级：" + LOG_LEVEL_NAMES[logLevel],
+                sCapturing ? "结束采集调试信息" : "采集调试信息",
+                "打包并反馈",
                 "清空控制台日志"
         };
-        new AlertDialog.Builder(this)
-                .setTitle("日志与反馈")
-                .setItems(items, new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface d, int which) {
-                        if (which == 0) {
-                            showLevelPicker();
-                        } else if (which == 1) {
-                            if (sCapturing) {
-                                stopCapture();
-                            } else {
-                                startCapture();
-                            }
-                        } else if (which == 2) {
-                            showPackageDialog();
-                        } else {
-                            clearConsole();
-                        }
+        showActionsPanel("日志与反馈", "采集 / 分级 / 打包 / 清空", labels, toMore(), new PanelAction() {
+            @Override
+            public void run(int which) {
+                if (which == 0) {
+                    showLevelPicker();
+                } else if (which == 1) {
+                    if (sCapturing) {
+                        stopCapture();
+                    } else {
+                        startCapture();
                     }
-                })
-                .setNegativeButton("关闭", null)
-                .show();
+                    showLogMenu();
+                } else if (which == 2) {
+                    showPackageDialog();
+                } else {
+                    clearConsole();
+                    showLogMenu();
+                }
+            }
+        });
     }
 
     /** 打开邮件应用（mailto 快捷方式，无附件） */
@@ -1842,8 +2519,8 @@ public class MainActivity extends Activity {
         b.append("- 系统：Android ").append(android.os.Build.VERSION.RELEASE)
                 .append("（SDK ").append(android.os.Build.VERSION.SDK_INT).append("）\n");
         b.append("- 外观：").append(ThemeUtil.MODE_NAMES[ThemeUtil.getMode(this)]).append('\n');
-        b.append("- 日志级别：").append(LOG_LEVEL_NAMES[logLevel]).append('\n');
-        b.append("- 采集状态：").append(sCapturing ? ("采集中（" + sCaptureId + "）") : "未采集").append('\n');
+        b.append("- 控制台日志级别：").append(LOG_LEVEL_NAMES[logLevel]).append('\n');
+        b.append("- 调试采集：").append(captureStateText()).append('\n');
         b.append("- 输出目录：").append(OUT_DIR).append('\n');
         b.append("- 时间：").append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
                 .format(new Date())).append('\n');
@@ -1855,131 +2532,640 @@ public class MainActivity extends Activity {
         return b.toString();
     }
 
-    /** 直接反馈：一封邮件同时带好收件人、主题、正文模板与调试包附件 */
+    /**
+     * 直接反馈（一步直达，不走系统分享面板）：
+     * - 正文用通用模板 + 自动采集的设备信息 + 用户填写的问题描述（buildFeedbackBody）；
+     * - 主题、正文通过 EXTRA_SUBJECT / EXTRA_TEXT / EXTRA_HTML_TEXT 预填；
+     * - 调试包 zip 通过 EXTRA_STREAM 作为附件；
+     * - 直接指定邮件应用的收信 Activity（如网易邮箱大师 SendToMailActivity），跳过选择器；
+     * - 收件人邮箱复制到剪切板（该 Activity 不读 EXTRA_EMAIL，收件人靠粘贴补上）。
+     * 找不到邮件应用收信 Activity 时，才退回系统选择器。
+     */
     private void sendFeedbackEmail(File zip, String issue) {
-        String subject = "[FFmpeg GUI v" + appVersion() + "] 问题反馈 · " + android.os.Build.MODEL;
-        String body = buildFeedbackBody(issue, zip == null ? null : zip.getName());
-        Uri stream = (zip != null && zip.exists()) ? shareUri(zip) : null;
-        String mailPkg = findMailPackage();
+        final String subject = "[FFmpeg GUI v" + appVersion() + "] 问题反馈 · "
+                + android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL;
+        final String body = buildFeedbackBody(issue, zip == null ? null : zip.getName());
+        copyToClipboard(FEEDBACK_EMAIL);
+        appendLog("[信息] 直接反馈：邮箱 " + FEEDBACK_EMAIL + " 已复制到剪切板"
+                + (zip == null ? "" : "，附件 " + zip.getName()));
 
-        // 首选：mailto 通道（收件人、主题、正文由 URI 填入），同时附上 zip 与 ClipData
-        Uri streamUri = stream;
-        if (streamUri != null) {
-            try {
-                String uri = "mailto:" + FEEDBACK_EMAIL
-                        + "?subject=" + Uri.encode(subject)
-                        + "&body=" + Uri.encode(body);
-                Intent mailto = new Intent(Intent.ACTION_SENDTO, Uri.parse(uri));
-                mailto.putExtra(Intent.EXTRA_SUBJECT, subject);
-                mailto.putExtra(Intent.EXTRA_TEXT, body);
-                mailto.putExtra(Intent.EXTRA_STREAM, streamUri);
-                mailto.setClipData(ClipData.newRawUri("", streamUri));
-                mailto.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                if (mailPkg != null) {
-                    String cls = findMailShareActivity(mailto, mailPkg, "mail");
-                    Intent direct = new Intent(mailto);
-                    if (cls != null) {
-                        direct.setComponent(new ComponentName(mailPkg, cls));
-                    }
-                    startActivity(direct);
-                    toast("收件人、设备信息与调试包已填好，检查后发送即可");
-                    return;
-                }
-            } catch (Exception ignored) {
-            }
-        }
-
-        // 其次：邮件专用 message/rfc822 发信 Intent
-        Intent mail = new Intent(Intent.ACTION_SEND);
-        mail.setType("message/rfc822");
-        mail.putExtra(Intent.EXTRA_EMAIL, new String[]{FEEDBACK_EMAIL});
-        mail.putExtra(Intent.EXTRA_SUBJECT, subject);
-        mail.putExtra(Intent.EXTRA_TEXT, body);
-        if (stream != null) {
-            mail.putExtra(Intent.EXTRA_STREAM, stream);
-            mail.setClipData(ClipData.newRawUri("", stream));
-            mail.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        }
-        if (mailPkg != null) {
-            String cls = findMailShareActivity(mail, mailPkg, "mail");
-            if (cls != null) {
-                try {
-                    Intent direct = new Intent(mail);
-                    direct.setComponent(new ComponentName(mailPkg, cls));
-                    startActivity(direct);
-                    toast("收件人、设备信息与调试包已填好，检查后发送即可");
-                    return;
-                } catch (Exception ignored) {
-                }
-            }
-        }
-
-        // 兜底：mailto 纯文本（附件需手动添加，路径已复制）
-        if (zip != null) {
-            copyToClipboard(zip.getAbsolutePath());
-        }
-        try {
-            String uri = "mailto:" + FEEDBACK_EMAIL
-                    + "?subject=" + Uri.encode(subject)
-                    + "&body=" + Uri.encode(body);
-            Intent sendTo = new Intent(Intent.ACTION_SENDTO, Uri.parse(uri));
-            if (mailPkg != null) {
-                sendTo.setPackage(mailPkg);
-            }
-            startActivity(sendTo);
-            toast("收件人已填好；调试包路径已复制，若缺少附件请手动添加");
+        if (zip == null || !zip.exists()) {
+            toast("邮箱 " + FEEDBACK_EMAIL + " 已复制，请自行填写收件人");
+            openEmail(subject, body);
             return;
-        } catch (Exception ignored) {
         }
-        openEmail(subject, body);
+
+        Intent i = new Intent(Intent.ACTION_SEND);
+        i.setType(ShareProvider.mimeOf(zip.getName()));
+        i.putExtra(Intent.EXTRA_EMAIL, new String[]{FEEDBACK_EMAIL});
+        i.putExtra(Intent.EXTRA_SUBJECT, subject);
+        i.putExtra(Intent.EXTRA_TEXT, body);
+        i.putExtra(Intent.EXTRA_HTML_TEXT, feedbackBodyHtml(body));
+        i.putExtra(Intent.EXTRA_STREAM, shareUri(zip));
+        i.setClipData(ClipData.newRawUri("", shareUri(zip)));
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+
+        // 一步直达：直接投递到邮件应用的收信 Activity，不弹系统分享面板
+        ComponentName target = findMailSendComponent(i);
+        if (target != null) {
+            Intent direct = new Intent(i);
+            direct.setComponent(target);
+            try {
+                startActivity(direct);
+                appendLog("[信息] 直接反馈：已直达 " + target.flattenToShortString());
+                setStatus("已打开邮件：主题、正文、附件已填好 · 邮箱已复制");
+                toast("主题、正文模板与设备信息已填好，附件已带上\n收件人邮箱已复制，粘贴到「收件人」即可");
+                return;
+            } catch (Exception e) {
+                appendLog("[警告] 直达邮件应用失败（" + e + "），改用系统选择器");
+            }
+        }
+
+        // 兜底：系统选择器
+        try {
+            startActivity(Intent.createChooser(i, "发送调试包给 " + FEEDBACK_EMAIL));
+        } catch (Exception e) {
+            copyToClipboard(zip.getAbsolutePath());
+            toast("打开邮件应用失败，已复制邮箱；调试包路径已记录：" + zip.getName());
+            return;
+        }
+        setStatus("邮箱已复制：" + FEEDBACK_EMAIL + " · 正文模板已填好");
+        toast("主题、正文模板与设备信息已填好，附件已带上\n收件人邮箱已复制，粘贴到「收件人」即可");
     }
 
-    /** 在指定包内找出能处理指定 Action 的 Activity，优先名字含关键字的 */
-    private String findMailShareActivity(Intent sendIntent, String pkg, String keyword) {
+    /**
+     * 找出邮件应用里接收「分享文件」的 Activity，用于一步直达（不弹选择器）。
+     *
+     * 不针对任何具体应用，通用规则：
+     * 1) 先列所有能处理 mailto: 的包（即设备上的邮件应用）；
+     * 2) 只有「恰好一个邮件应用」时才考虑直达；装了多个邮件应用时无法替用户决定用哪个，
+     *    返回 null 交给系统选择器（用户自己选，且选择器对任何应用都成立）；
+     * 3) 在该包里找能接收本次 SEND（带附件）的已导出 Activity 并打分：
+     *    同时出现在 mailto 处理列表里的（=收信入口）最高，名字含 SendToMail/Compose 次之，
+     *    名字含 Task/FileCenter/Scan/Todo 这类非写信入口的扣分；
+     * 4) 最高分足够高且明显领先第二名才直达，否则也退回选择器。
+     *
+     * 这样网易邮箱大师（SendToMailActivity）、Gmail / QQ 邮箱 / Outlook / 厂商邮件（*ComposeActivity）
+     * 等标准实现都能命中；情况不明时退化为系统选择器，不会“点了没反应”。
+     */
+    private ComponentName findMailSendComponent(Intent sendIntent) {
         try {
-            List<android.content.pm.ResolveInfo> list = getPackageManager()
-                    .queryIntentActivities(sendIntent, 0);
-            String first = null;
-            for (android.content.pm.ResolveInfo ri : list) {
-                if (ri.activityInfo == null || !pkg.equals(ri.activityInfo.packageName)) {
+            PackageManager pm = getPackageManager();
+            Intent mailto = new Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:"));
+            List<android.content.pm.ResolveInfo> mailApps =
+                    pm.queryIntentActivities(mailto, PackageManager.MATCH_DEFAULT_ONLY);
+            List<String> pkgs = new ArrayList<>();
+            Set<String> mailtoActivities = new HashSet<>();
+            for (android.content.pm.ResolveInfo ri : mailApps) {
+                if (ri.activityInfo == null || ri.activityInfo.packageName == null) {
+                    continue;
+                }
+                String p = ri.activityInfo.packageName;
+                if (!pkgs.contains(p)) {
+                    pkgs.add(p);
+                }
+                if (ri.activityInfo.name != null) {
+                    mailtoActivities.add(p + "/" + ri.activityInfo.name);
+                }
+            }
+            if (pkgs.isEmpty()) {
+                appendLog("[调试] 没有找到支持 mailto 的邮件应用，改用系统选择器");
+                return null;
+            }
+            if (pkgs.size() > 1) {
+                // 装了多个邮件应用：不替用户挑，交给系统选择器
+                appendLog("[调试] 发现多个邮件应用 " + pkgs + "，改用系统选择器");
+                return null;
+            }
+            String pkg = pkgs.get(0);
+            List<android.content.pm.ResolveInfo> handlers = pm.queryIntentActivities(sendIntent, 0);
+            ComponentName best = null;
+            int bestScore = Integer.MIN_VALUE;
+            int secondScore = Integer.MIN_VALUE;
+            StringBuilder dump = new StringBuilder();
+            for (android.content.pm.ResolveInfo ri : handlers) {
+                if (ri.activityInfo == null || !pkg.equals(ri.activityInfo.packageName)
+                        || !ri.activityInfo.exported) {
                     continue;
                 }
                 String name = ri.activityInfo.name;
-                if (first == null) {
-                    first = name;
+                if (name == null) {
+                    continue;
                 }
-                if (name != null && name.toLowerCase(Locale.US).contains(keyword)) {
-                    return name;
+                int score = scoreMailActivity(name);
+                if (mailtoActivities.contains(pkg + "/" + name)) {
+                    score += 120;
+                }
+                dump.append(" | ").append(pkg).append('/').append(name).append('=').append(score);
+                ComponentName cn = new ComponentName(pkg, name);
+                if (score > bestScore) {
+                    secondScore = bestScore;
+                    bestScore = score;
+                    best = cn;
+                } else if (score > secondScore) {
+                    secondScore = score;
                 }
             }
-            return first;
+            appendLog("[调试] 邮件分享候选：" + dump);
+            boolean confident = best != null && bestScore >= 90
+                    && (secondScore == Integer.MIN_VALUE || bestScore - secondScore >= 30);
+            appendLog("[调试] 直达判定：" + (best == null ? "无候选"
+                    : best.flattenToShortString() + " 最高分=" + bestScore
+                    + " 次高=" + (secondScore == Integer.MIN_VALUE ? "-" : String.valueOf(secondScore))
+                    + " → " + (confident ? "直达" : "改用系统选择器")));
+            return confident ? best : null;
         } catch (Exception e) {
+            appendLog("[警告] 查找邮件分享组件失败：" + e);
             return null;
         }
     }
 
-    /** 找出设备上的邮件应用包名（支持 mailto 的），优先名称含 mail 的 */
-    private String findMailPackage() {
+    /** 收信 Activity 打分：写邮件类最高，待办/文件中心/扫描类最低 */
+    private static int scoreMailActivity(String name) {
+        String n = name.toLowerCase(Locale.US);
+        int score = 0;
+        if (n.contains("sendtomail")) {
+            score += 100;
+        }
+        if (n.contains("mailcompose") || n.contains("compose")) {
+            score += 90;
+        }
+        if (n.contains("mail")) {
+            score += 30;
+        }
+        if (n.contains("share")) {
+            score += 20;
+        }
+        if (n.contains("sendto")) {
+            score += 10;
+        }
+        if (n.contains("task")) {
+            score -= 40;
+        }
+        if (n.contains("filecenter") || n.contains("scan") || n.contains("todo")
+                || n.contains("calendar")) {
+            score -= 60;
+        }
+        return score;
+    }
+
+    /** 反馈正文的 HTML 版（部分邮件应用只认 EXTRA_HTML_TEXT），换行转 <br> */
+    private String feedbackBodyHtml(String body) {
+        StringBuilder b = new StringBuilder();
+        b.append("<p>");
+        String[] lines = body.split("\n", -1);
+        for (int k = 0; k < lines.length; k++) {
+            if (k > 0) {
+                b.append("<br>");
+            }
+            String line = lines[k];
+            line = line.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+            b.append(line);
+        }
+        b.append("</p>");
+        return b.toString();
+    }
+
+    /* ---------- 检查更新（对比 GitHub 最新 Release） ---------- */
+    /** 是否正在检查更新（防重复请求） */
+    private static boolean sUpdateChecking = false;
+
+    private static final String API_LATEST =
+            "https://api.github.com/repos/Synchron0115/ffmpeg-gui-Android/releases/latest";
+    private static final String RELEASES_PAGE = GITHUB_URL + "/releases/latest";
+
+    /** 当前版本号：优先 versionName，取不到用 versionCode */
+    private String currentVersion() {
         try {
-            Intent probe = new Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:"));
-            List<android.content.pm.ResolveInfo> list = getPackageManager()
-                    .queryIntentActivities(probe, PackageManager.MATCH_DEFAULT_ONLY);
-            String first = null;
-            for (android.content.pm.ResolveInfo ri : list) {
-                String p = ri.activityInfo.packageName;
-                if (p == null) {
+            android.content.pm.PackageInfo p = getPackageManager()
+                    .getPackageInfo(getPackageName(), 0);
+            if (p.versionName != null && p.versionName.length() > 0) {
+                return p.versionName;
+            }
+            return String.valueOf(p.versionCode);
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    /** 版本号归一：去掉 v/V 前缀与首尾空白，便于比较 */
+    private static String normVer(String v) {
+        if (v == null) {
+            return "";
+        }
+        String s = v.trim();
+        if (s.startsWith("v") || s.startsWith("V")) {
+            s = s.substring(1);
+        }
+        return s.trim();
+    }
+
+    /** 按 . 分段比较版本；a > b 返回正数。只比数字段，非数字段按字符串比 */
+    private static int compareVer(String a, String b) {
+        String[] x = normVer(a).split("[.\\-_+]");
+        String[] y = normVer(b).split("[.\\-_+]");
+        int n = Math.max(x.length, y.length);
+        for (int i = 0; i < n; i++) {
+            String s1 = i < x.length ? x[i] : "0";
+            String s2 = i < y.length ? y[i] : "0";
+            int r;
+            if (s1.matches("\\d+") && s2.matches("\\d+")) {
+                long l1 = Long.parseLong(s1);
+                long l2 = Long.parseLong(s2);
+                r = Long.compare(l1, l2);
+            } else {
+                r = s1.compareToIgnoreCase(s2);
+            }
+            if (r != 0) {
+                return r;
+            }
+        }
+        return 0;
+    }
+
+    /** 取 JSON 里第一个 "key":"value" 的 value（够用即可，不引入 JSON 库） */
+    private static String jsonString(String json, String key) {
+        if (json == null) {
+            return null;
+        }
+        String needle = "\"" + key + "\":";
+        int i = json.indexOf(needle);
+        if (i < 0) {
+            return null;
+        }
+        int p = i + needle.length();
+        while (p < json.length() && Character.isWhitespace(json.charAt(p))) {
+            p++;
+        }
+        if (p >= json.length() || json.charAt(p) != '"') {
+            return null;
+        }
+        p++;
+        StringBuilder b = new StringBuilder();
+        while (p < json.length()) {
+            char c = json.charAt(p);
+            if (c == '\\' && p + 1 < json.length()) {
+                char n = json.charAt(p + 1);
+                if (n == 'u' && p + 5 < json.length()) {
+                    try {
+                        b.append((char) Integer.parseInt(json.substring(p + 2, p + 6), 16));
+                    } catch (Exception ignored) {
+                    }
+                    p += 6;
                     continue;
                 }
-                if (first == null) {
-                    first = p;
+                b.append(n == 'n' ? '\n' : n == 't' ? '\t' : n);
+                p += 2;
+                continue;
+            }
+            if (c == '"') {
+                break;
+            }
+            b.append(c);
+            p++;
+        }
+        return b.toString();
+    }
+
+    private boolean hasNet() {
+        try {
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+            if (cm == null) {
+                return true;
+            }
+            NetworkInfo ni = cm.getActiveNetworkInfo();
+            return ni != null && ni.isConnected();
+        } catch (Exception e) {
+            return true;
+        }
+    }
+
+    /**
+     * 检查更新：GET GitHub 最新 Release，比较版本号；
+     * 不一致则弹窗，可下载 APK（系统下载器）或打开 Release 页面。
+     * silent=true 时（自动检查）只在有新版本或出错时提示。
+     */
+    private void checkUpdate(final boolean manual, final Runnable backTo) {
+        // 防重复：上一次检查还没回来时不再发起，避免日志里成对重复、弹窗叠在一起
+        if (sUpdateChecking) {
+            if (manual) {
+                toast("正在检查更新，请稍候…");
+            }
+            return;
+        }
+        sUpdateChecking = true;
+        if (manual) {
+            toast("正在检查更新…");
+            setStatus("正在检查更新…");
+        }
+        appendLog("[信息] 检查更新：当前 v" + currentVersion());
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                String json = null;
+                String err = null;
+                java.net.HttpURLConnection c = null;
+                try {
+                    java.net.URL u = new java.net.URL(API_LATEST);
+                    c = (java.net.HttpURLConnection) u.openConnection();
+                    c.setConnectTimeout(8000);
+                    c.setReadTimeout(12000);
+                    c.setRequestProperty("Accept", "application/vnd.github+json");
+                    c.setRequestProperty("User-Agent", "ffmpeg-gui-" + currentVersion());
+                    int code = c.getResponseCode();
+                    if (code != 200) {
+                        err = "HTTP " + code;
+                    } else {
+                        InputStream in = c.getInputStream();
+                        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                        byte[] buf = new byte[8192];
+                        int n;
+                        while ((n = in.read(buf)) > 0 && bos.size() < 1000000) {
+                            bos.write(buf, 0, n);
+                        }
+                        in.close();
+                        json = new String(bos.toByteArray(), "UTF-8");
+                    }
+                } catch (Exception e) {
+                    err = e.getClass().getSimpleName() + ": " + e.getMessage();
+                } finally {
+                    if (c != null) {
+                        try {
+                            c.disconnect();
+                        } catch (Exception ignored) {
+                        }
+                    }
                 }
-                if (p.toLowerCase(Locale.US).contains("mail")) {
-                    return p;
+                final String j = json;
+                final String e = err;
+                ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        onUpdateChecked(j, e, manual, backTo);
+                    }
+                });
+            }
+        }).start();
+    }
+
+    private void onUpdateChecked(String json, String err, boolean manual, final Runnable backTo) {
+        sUpdateChecking = false;
+        if (isFinishing()) {
+            return;
+        }
+        if (err != null || json == null) {
+            appendLog("[警告] 检查更新失败：" + err);
+            if (manual) {
+                setStatus("检查更新失败");
+                final Runnable back = backTo != null ? backTo : toMore();
+                showResultPanel("检查更新失败", "网络或接口异常",
+                        "无法获取最新版本信息：\n" + err + "\n\n可以手动打开发布页面查看。",
+                        new String[]{"打开发布页"}, back, new PanelAction() {
+                            @Override
+                            public void run(int which) {
+                                panelDismiss(new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        openUrl(RELEASES_PAGE);
+                                    }
+                                });
+                            }
+                        });
+            }
+            return;
+        }
+        final String tag = jsonString(json, "tag_name");
+        final String name = jsonString(json, "name");
+        final String notes = jsonString(json, "body");
+        final String url = jsonString(json, "html_url");
+        final long size = apkSizeFrom(json);
+        final String dl = apkUrlFrom(json);
+        String tmp = tag;
+        if (tmp == null || tmp.length() == 0) {
+            tmp = name;
+        }
+        final String latest = tmp;
+        String cur = currentVersion();
+        int cmp = compareVer(latest, cur);
+        appendLog("[信息] 检查更新：最新 " + latest + "，当前 " + cur + "，比较 " + cmp);
+        if (cmp <= 0) {
+            if (manual) {
+                setStatus("已是最新版本 v" + cur);
+                final Runnable back = backTo != null ? backTo : toMore();
+                showResultPanel("已是最新版本", null,
+                        "当前版本：v" + cur + "\n最新版本："
+                                + (latest == null ? "未知" : latest),
+                        new String[0], back, new PanelAction() {
+                            @Override
+                            public void run(int which) {
+                            }
+                        });
+            }
+            return;
+        }
+        setStatus("发现新版本 " + latest);
+        StringBuilder msg = new StringBuilder();
+        msg.append("当前版本：v").append(cur).append('\n');
+        msg.append("最新版本：").append(latest);
+        if (size > 0) {
+            msg.append("（").append(size / 1024 / 1024).append(" MB）");
+        }
+        msg.append("\n\n");
+        String plain = mdToPlain(notes, 400);
+        if (plain.length() > 0) {
+            msg.append("更新内容：\n").append(plain);
+        } else {
+            msg.append("是否现在下载安装？");
+        }
+        final Runnable back = backTo != null ? backTo : toMore();
+        java.util.ArrayList<String> btns = new java.util.ArrayList<>();
+        if (dl != null) {
+            btns.add("下载更新");
+        }
+        if (url != null) {
+            btns.add("打开发布页");
+        }
+        showResultPanel("发现新版本 " + latest,
+                "当前 v" + cur + " → 最新 " + (latest == null ? "?" : latest),
+                msg.toString(), btns.toArray(new String[0]), back,
+                new PanelAction() {
+                    @Override
+                    public void run(int which) {
+                        boolean hasDownload = dl != null;
+                        if (hasDownload && which == 0) {
+                            downloadUpdate(dl, latest, back);
+                        } else {
+                            panelDismiss(new Runnable() {
+                                @Override
+                                public void run() {
+                                    openUrl(url != null ? url : RELEASES_PAGE);
+                                }
+                            });
+                        }
+                    }
+                });
+    }
+
+    /** 把 Release 说明里的 Markdown 标记去掉，只留纯文本，供弹窗显示 */
+    private static String mdToPlain(String md, int limit) {
+        if (md == null) {
+            return "";
+        }
+        String t = md.replace("\r\n", "\n");
+        // 图片 / 链接：[文字](地址) -> 文字
+        t = t.replaceAll("!?\\[([^\\]]*)\\]\\([^)]*\\)", "$1");
+        // 行内代码与粗斜体
+        t = t.replace("`", "");
+        t = t.replace("**", "");
+        t = t.replace("__", "");
+        // 标题、引用、列表符号、水平线
+        t = t.replaceAll("(?m)^\\s{0,3}#{1,6}\\s*", "");
+        t = t.replaceAll("(?m)^\\s*>\\s?", "");
+        t = t.replaceAll("(?m)^\\s*[-*+]\\s+", "· ");
+        t = t.replaceAll("(?m)^\\s*-{3,}\\s*$", "");
+        // 压缩多余空行
+        t = t.replaceAll("\\n{3,}", "\n\n").trim();
+        if (t.length() > limit) {
+            t = t.substring(0, limit) + "…";
+        }
+        return t;
+    }
+
+    /**
+     * 从 Release JSON 的 assets 里取出第一个 APK 资产对象（含 .apk 且有 browser_download_url）。
+     * 资产对象内部还有嵌套的 {} 与 []（uploader 等），按括号配平截取每个顶层对象。
+     */
+    private static String findApkAsset(String json) {
+        if (json == null) {
+            return null;
+        }
+        int ai = json.indexOf("\"assets\":");
+        if (ai < 0) {
+            return null;
+        }
+        int i = ai;
+        while (true) {
+            i = json.indexOf("{", i + 1);
+            if (i < 0) {
+                return null;
+            }
+            int depth = 0;
+            boolean inStr = false;
+            int end = -1;
+            for (int k = i; k < json.length(); k++) {
+                char c = json.charAt(k);
+                if (inStr) {
+                    if (c == '\\') {
+                        k++;
+                    } else if (c == '"') {
+                        inStr = false;
+                    }
+                    continue;
+                }
+                if (c == '"') {
+                    inStr = true;
+                } else if (c == '{') {
+                    depth++;
+                } else if (c == '}') {
+                    depth--;
+                    if (depth == 0) {
+                        end = k;
+                        break;
+                    }
                 }
             }
-            return first;
-        } catch (Exception e) {
+            if (end < 0) {
+                return null;
+            }
+            String obj = json.substring(i, end + 1);
+            if (obj.contains(".apk") && obj.contains("browser_download_url")) {
+                return obj;
+            }
+            i = end;
+        }
+    }
+
+    /** Release 里第一个 APK 的下载地址，没有则 null */
+    private static String apkUrlFrom(String json) {
+        String obj = findApkAsset(json);
+        if (obj == null) {
             return null;
+        }
+        String u = jsonString(obj, "browser_download_url");
+        return (u != null && u.contains(".apk")) ? u : null;
+    }
+
+    /** Release 里第一个 APK 的体积（字节，粗略用于提示），取不到返回 -1 */
+    private static long apkSizeFrom(String json) {
+        String obj = findApkAsset(json);
+        if (obj == null) {
+            return -1;
+        }
+        int s = obj.indexOf("\"size\":");
+        if (s < 0) {
+            return -1;
+        }
+        int q = s + "\"size\":".length();
+        while (q < obj.length() && Character.isWhitespace(obj.charAt(q))) {
+            q++;
+        }
+        int e = q;
+        while (e < obj.length() && "0123456789".indexOf(obj.charAt(e)) >= 0) {
+            e++;
+        }
+        if (e == q) {
+            return -1;
+        }
+        try {
+            return Long.parseLong(obj.substring(q, e));
+        } catch (Exception ignored) {
+            return -1;
+        }
+    }
+
+    /** 用系统下载器下载 APK 到 下载 目录，完成后用户从通知栏点开安装 */
+    private void downloadUpdate(String url, String ver, final Runnable backTo) {
+        try {
+            File dir = new File("/sdcard/Download");
+            if (!dir.exists()) {
+                dir.mkdirs();
+            }
+            String fileName = "ffmpeg-gui-" + normVer(ver) + ".apk";
+            DownloadManager dm = (DownloadManager) getSystemService(DOWNLOAD_SERVICE);
+            if (dm == null) {
+                openUrl(url);
+                return;
+            }
+            DownloadManager.Request r = new DownloadManager.Request(Uri.parse(url));
+            r.setTitle("FFmpeg GUI " + ver);
+            r.setDescription("正在下载更新…");
+            r.setMimeType("application/vnd.android.package-archive");
+            r.setAllowedOverMetered(true);
+            r.setNotificationVisibility(
+                    DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+            r.setDestinationInExternalPublicDir("Download", fileName);
+            long id = dm.enqueue(r);
+            appendLog("[信息] 开始下载更新：" + url + " -> Download/" + fileName + "（id=" + id + "）");
+            setStatus("正在下载 " + fileName);
+            final Runnable back = backTo != null ? backTo : toMore();
+            showResultPanel("开始下载", fileName,
+                    "正在下载到 Download/" + fileName
+                            + "\n下载完成后点通知栏里的条目即可安装。",
+                    new String[]{"打开下载目录"}, back, new PanelAction() {
+                        @Override
+                        public void run(int which) {
+                            panelDismiss(new Runnable() {
+                                @Override
+                                public void run() {
+                                    openFolder(new File("/sdcard/Download"));
+                                }
+                            });
+                        }
+                    });
+        } catch (Exception e) {
+            appendLog("[错误] 下载更新失败：" + e);
+            toast("下载失败：" + e.getMessage());
+            openUrl(url);
         }
     }
 
@@ -2000,7 +3186,14 @@ public class MainActivity extends Activity {
             i.putExtra("md_file", out.getAbsolutePath());
             i.putExtra("title", "开源许可与第三方声明");
             i.putExtra("dark", isNight());
-            startActivity(i);
+            sReopenAboutOnResume = true;
+            try {
+                startActivityForResult(i, REQ_OSS);
+            } catch (Exception e2) {
+                // 没跳出去就别留「返回后重开关于」的标记，否则下次任何返回都会误弹
+                sReopenAboutOnResume = false;
+                throw e2;
+            }
         } catch (Exception e) {
             toast("读取开源许可失败：" + e);
         }
@@ -2009,19 +3202,26 @@ public class MainActivity extends Activity {
     private void showLevelPicker() {
         if (sCapturing) {
             toast("采集期间日志级别锁定为「调试」，结束采集后自动恢复");
+            showLogMenu();
             return;
         }
-        new AlertDialog.Builder(this)
-                .setTitle("日志分级")
-                .setSingleChoiceItems(LOG_LEVEL_NAMES, logLevel, new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface d, int which) {
-                        setLogLevel(which);
-                        d.dismiss();
-                    }
-                })
-                .setNegativeButton("取消", null)
-                .show();
+        String[] labels = new String[LOG_LEVEL_NAMES.length];
+        for (int i = 0; i < labels.length; i++) {
+            labels[i] = (i == logLevel ? "✓ " : "") + LOG_LEVEL_NAMES[i];
+        }
+        showActionsPanel("日志分级", "当前：" + LOG_LEVEL_NAMES[logLevel], labels, toLog(), new PanelAction() {
+            @Override
+            public void run(int which) {
+                setLogLevel(which);
+                if (sCapturing) {
+                    // 采集期间锁定：本次修改不会生效，返回上一级
+                    showLogMenu();
+                } else {
+                    // 正常修改：沿用关闭操作，直接收起面板
+                    panelDismiss(null);
+                }
+            }
+        });
     }
 
     private void setLogLevel(int level) {
@@ -2059,7 +3259,7 @@ public class MainActivity extends Activity {
         appendLog("  1. 选择要处理的文件，或点「选择文件夹」");
         appendLog("  2. 点会出问题的按钮（如：属性信息 / 执行 / 打开输出文件夹）");
         appendLog("  3. 可重复操作几次，观察界面和日志变化");
-        appendLog("复现完成后，点底部「帮助与反馈」→「结束采集调试信息」");
+        appendLog("复现完成后，点「更多 → 日志与反馈 → 结束采集调试信息」");
         appendLog("（采集期间日志级别已临时锁定为「调试」，结束采集后恢复为「"
                 + LOG_LEVEL_NAMES[sPrevLogLevel < 0 ? LOG_INFO : sPrevLogLevel] + "」）");
         appendLog("========== 采集进行中 ==========");
@@ -2080,7 +3280,7 @@ public class MainActivity extends Activity {
         File f = saveCapture();
         if (f != null) {
             appendLog("采集内容已保存：" + f.getAbsolutePath());
-            appendLog("可点「帮助与反馈」→「打包调试信息与问题」打包反馈");
+            appendLog("可点「更多 → 日志与反馈 → 打包并反馈」打包反馈");
         }
         setStatus("采集已结束（日志级别：" + LOG_LEVEL_NAMES[logLevel] + "）");
         toast(f != null ? "采集已结束，已保存到 " + f.getAbsolutePath() : "采集已结束");
@@ -2113,22 +3313,45 @@ public class MainActivity extends Activity {
     }
 
     private void showPackageDialog() {
+        final AlertDialog[] ref = new AlertDialog[1];
+        LinearLayout root = panelRoot("打包并反馈", "可写下问题描述，打包后一并发送");
+        LinearLayout card = panelCard(root);
+        card.addView(panelMessage("将打包：控制台日志、自检日志、执行日志、属性信息、"
+                + "最近 1 小时内的采集日志、设备信息（文件名转成英文）"));
         final EditText et = new EditText(this);
         et.setHint("请简单描述遇到的问题（可选）\n例如：点属性信息没反应；打开输出文件夹弹选择器");
         et.setMinLines(3);
         et.setMaxLines(6);
-        new AlertDialog.Builder(this)
-                .setTitle("打包调试信息与问题")
-                .setMessage("将打包：控制台日志、执行日志、属性信息、采集日志、设备信息（文件名转成英文）")
-                .setView(et)
-                .setPositiveButton("打包", new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface d, int w) {
-                        doPackage(et.getText().toString().trim());
-                    }
-                })
-                .setNegativeButton("取消", null)
-                .show();
+        et.setTextSize(12);
+        et.setTextColor(tp(R.attr.cTextMain));
+        et.setHintTextColor(tp(R.attr.cHint));
+        et.setBackgroundResource(R.drawable.bg_edit);
+        et.setPadding(dp(10), dp(8), dp(10), dp(8));
+        LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        elp.setMargins(dp(8), dp(4), dp(8), dp(4));
+        et.setLayoutParams(elp);
+        card.addView(et);
+
+        LinearLayout row = panelRow(card);
+        Button ok = panelButton("打包", R.drawable.bg_btn_primary, R.attr.cBtnPrimaryText);
+        ok.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                doPackage(et.getText().toString().trim());
+            }
+        });
+        row.addView(ok);
+        Button cancel = panelButton("返回", R.drawable.bg_btn_muted, R.attr.cBtnMutedText, FLASH_TEXT);
+        cancel.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showLogMenu();
+            }
+        });
+        row.addView(cancel);
+
+        ref[0] = panelShow(root);
     }
 
     private void doPackage(final String issue) {
@@ -2143,25 +3366,28 @@ public class MainActivity extends Activity {
                         @Override
                         public void run() {
                             setStatus("调试信息已打包");
-                            new AlertDialog.Builder(MainActivity.this)
-                                    .setTitle("打包完成")
-                                    .setMessage("已保存至：\n" + zip.getAbsolutePath()
-                                            + "\n\n「直接反馈」会自动填好收件人 " + FEEDBACK_EMAIL + "、\n"
-                                            + "主题、设备信息，并把该 zip 作为附件。")
-                                    .setPositiveButton("直接反馈", new DialogInterface.OnClickListener() {
+                            showResultPanelStyled("打包完成", "调试包已生成",
+                                    "已保存至：\n" + zip.getAbsolutePath()
+                                            + "\n\n「直接反馈」会自动填好主题、正文模板与设备信息，"
+                                            + "把这个 zip 作为附件，并把收件人 "
+                                            + FEEDBACK_EMAIL + " 复制到剪切板；粘贴后发送即可。",
+                                    new String[]{"分享调试包", "直接反馈"},
+                                    new int[]{R.drawable.bg_btn_muted, R.drawable.bg_btn_primary},
+                                    toLog(), new PanelAction() {
                                         @Override
-                                        public void onClick(DialogInterface d, int w) {
-                                            sendFeedbackEmail(zip, issue);
+                                        public void run(int which) {
+                                            panelDismiss(new Runnable() {
+                                                @Override
+                                                public void run() {
+                                                    if (which == 0) {
+                                                        shareFile(zip);
+                                                    } else {
+                                                        sendFeedbackEmail(zip, issue);
+                                                    }
+                                                }
+                                            });
                                         }
-                                    })
-                                    .setNeutralButton("分享调试包", new DialogInterface.OnClickListener() {
-                                        @Override
-                                        public void onClick(DialogInterface d, int w) {
-                                            shareFile(zip);
-                                        }
-                                    })
-                                    .setNegativeButton("关闭", null)
-                                    .show();
+                                    });
                         }
                     });
                 } catch (final Exception e) {
@@ -2200,7 +3426,8 @@ public class MainActivity extends Activity {
                     .append(issue == null || issue.length() == 0 ? "(none)" : issue)
                     .append("\n\nfiles:\n");
             readme.append("  console.log      - console log (Chinese file names translated)\n");
-            readme.append("  capture.log      - last debug capture record\n");
+            readme.append("  self-test.log    - built-in ffmpeg self test\n");
+            readme.append("  capture.log      - recent debug capture record (within 1 hour)\n");
             readme.append("  open-folder.log  - open output folder attempts\n");
             readme.append("  runlogs/         - execution logs (max 5)\n");
             readme.append("  info/            - attribute reports (max 5)\n");
@@ -2216,7 +3443,7 @@ public class MainActivity extends Activity {
                     .append(android.os.Build.MODEL).append('\n');
             dev.append("log level: ").append(logLevel).append(" (")
                     .append(LOG_LEVEL_NAMES[logLevel]).append(")\n");
-            dev.append("capture: ").append(sCapturing ? "capturing" : "idle").append('\n');
+            dev.append("capture: ").append(captureState()).append('\n');
             dev.append("capture id: ").append(sCaptureId == null ? "-" : sCaptureId).append('\n');
             dev.append("time: ").append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
                     .format(new Date())).append('\n');
@@ -2229,8 +3456,8 @@ public class MainActivity extends Activity {
             }
             putEntry(zos, "console.log", translateLog(console));
 
-            File cap = new File(LOG_DIR, "采集_" + (sCaptureId == null ? "" : sCaptureId) + ".log");
-            if (cap.exists()) {
+            File cap = associatedCaptureFile();
+            if (cap != null && cap.exists()) {
                 putEntry(zos, "capture.log", translateLog(readText(cap, 300000)));
             } else if (sCapturing) {
                 String live;
@@ -2246,6 +3473,11 @@ public class MainActivity extends Activity {
             File of = new File(LOG_DIR, "打开文件夹.log");
             if (of.exists()) {
                 putEntry(zos, "open-folder.log", translateLog(readText(of, 300000)));
+            }
+
+            File selfLog = new File(LOG_DIR, "self-test.log");
+            if (selfLog.exists()) {
+                putEntry(zos, "self-test.log", translateLog(readText(selfLog, 100000)));
             }
 
             putEntry(zos, "runlogs/README.txt", "latest run logs (max 5, each <=200KB)\n");
@@ -2266,7 +3498,8 @@ public class MainActivity extends Activity {
                     if (!f.isFile()) {
                         continue;
                     }
-                    if (name.startsWith("采集_") || name.equals("打开文件夹.log")) {
+                    if (name.startsWith("采集_") || name.equals("打开文件夹.log")
+                            || name.equals("self-test.log")) {
                         continue;
                     }
                     if (!name.endsWith(".log")) {
@@ -2313,6 +3546,96 @@ public class MainActivity extends Activity {
         zos.putNextEntry(new ZipEntry(name));
         zos.write(text.getBytes("UTF-8"));
         zos.closeEntry();
+    }
+
+    /** 采集记录有效期：超过 1 小时的采集不随本次反馈关联 */
+    private static final long CAPTURE_MAX_AGE_MS = 60L * 60L * 1000L;
+
+    /**
+     * 与本次反馈关联的采集日志：只认 1 小时内的记录。
+     * 正在采集时返回当前采集文件；否则取最近一份，且必须是 1 小时内写的。
+     */
+    private File associatedCaptureFile() {
+        if (sCaptureId != null) {
+            File f = new File(LOG_DIR, "采集_" + sCaptureId + ".log");
+            if (f.exists()) {
+                return f;
+            }
+        }
+        File latest = latestCaptureFile();
+        if (latest == null) {
+            return null;
+        }
+        long age = System.currentTimeMillis() - latest.lastModified();
+        return (age >= 0 && age <= CAPTURE_MAX_AGE_MS) ? latest : null;
+    }
+
+    /** 采集状态：running=正在采集 / ended=本次有采集记录 / stale=只有过期采集 / none=从未采集 */
+    private String captureState() {
+        if (sCapturing) {
+            return "running";
+        }
+        if (associatedCaptureFile() != null) {
+            return "ended";
+        }
+        return latestCaptureFile() != null ? "stale" : "none";
+    }
+
+    /** 采集记录距今多久（用于提示过期） */
+    private String captureAgeText() {
+        File latest = latestCaptureFile();
+        if (latest == null) {
+            return "-";
+        }
+        long age = System.currentTimeMillis() - latest.lastModified();
+        if (age < 0) {
+            age = 0;
+        }
+        long min = age / 60000L;
+        if (min < 60) {
+            return min + " 分钟前";
+        }
+        long hour = min / 60;
+        if (hour < 24) {
+            return hour + " 小时前";
+        }
+        return (hour / 24) + " 天前";
+    }
+
+    /** 反馈邮件里的采集状态文案（说人话，不用术语） */
+    private String captureStateText() {
+        String st = captureState();
+        if ("running".equals(st)) {
+            return "已开启（记录中，ID " + (sCaptureId == null ? "-" : sCaptureId) + "）";
+        }
+        if ("ended".equals(st)) {
+            File cap = associatedCaptureFile();
+            String id = cap == null ? (sCaptureId == null ? "(见附件 capture.log)" : sCaptureId)
+                    : cap.getName().replace("采集_", "").replace(".log", "");
+            return "本次有采集记录（ID " + id + "，操作步骤已写入附件的 capture.log）";
+        }
+        if ("stale".equals(st)) {
+            return "未开启（上次采集是 " + captureAgeText()
+                    + "，超过 1 小时不再关联本次反馈；如需详细日志请重新点「采集调试信息」）";
+        }
+        return "未开启（如需更详细的日志，请先点「日志与反馈 → 采集调试信息」再复现问题）";
+    }
+
+    /** 最近一次采集日志文件（按修改时间），没有返回 null */
+    private File latestCaptureFile() {
+        File[] fs = new File(LOG_DIR).listFiles();
+        File best = null;
+        if (fs != null) {
+            for (File f : fs) {
+                if (!f.isFile() || !f.getName().startsWith("采集_") || !f.getName().endsWith(".log")) {
+                    continue;
+                }
+                if (best == null || f.lastModified() > best.lastModified()) {
+                    best = f;
+                }
+            }
+        }
+        return best;
     }
 
     private String appVersion() {
@@ -2495,7 +3818,13 @@ public class MainActivity extends Activity {
                 if (tvLog == null || svLog == null) {
                     return;
                 }
-                boolean follow = logPinned;
+                // 只在真的还在底部时才自动跟随。
+                // 这样「处于底部 → 新一行把内容往上顶」是连续的：
+                // 用户停在底部时，每次追加都会跟随；用户往上翻了就不再打扰。
+                // 决定是否跟随：用户主动翻看历史时（logPinned=false）不打扰；
+                // 停在底部时，追加的新行把内容往上顶（logWasAtBottom 为上帧结果）
+                boolean follow = logPinned || logWasAtBottom;
+                logPinned = follow;
                 tvLog.setText(text);
                 if (follow) {
                     if (btnNewLog != null) {
@@ -2505,20 +3834,52 @@ public class MainActivity extends Activity {
                 } else if (btnNewLog != null) {
                     btnNewLog.setVisibility(View.VISIBLE);
                 }
+                // 排版完成后再记录一次真实位置，作为下一次追加的判断依据
+                tvLog.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        logWasAtBottom = isConsoleAtBottom();
+                    }
+                });
             }
         });
     }
 
+    /** 控制台当前是否停在底部（留一点像素容差，避免排版误差导致误判） */
+    private boolean isConsoleAtBottom() {
+        ScrollView sv = svLog;
+        if (sv == null || sv.getChildCount() == 0) {
+            return true;
+        }
+        View child = sv.getChildAt(0);
+        if (child == null) {
+            return true;
+        }
+        int gap = child.getBottom() - (sv.getScrollY() + sv.getHeight());
+        return gap <= (int) (8 * getResources().getDisplayMetrics().density);
+    }
+
+    /**
+     * 滚到底。只在「处于底部」时由调用方触发；
+     * 用等下一帧再滚的方式，确保 TextView 已经按新文本重新排版，滚到的是最新底部。
+     */
     private void scrollLogToBottom() {
-        if (svLog == null) {
+        final ScrollView sv = svLog;
+        if (sv == null) {
             return;
         }
-        svLog.post(new Runnable() {
+        logAutoScrolling = true;
+        sv.post(new Runnable() {
             @Override
             public void run() {
-                if (svLog != null) {
-                    scrollLogToBottom();
-                }
+                sv.fullScroll(View.FOCUS_DOWN);
+                // 滚完再放开：这一帧里由 fullScroll 引起的 onScrollChange 不算用户操作
+                sv.postDelayed(new Runnable() {
+                    @Override
+                    public void run() {
+                        logAutoScrolling = false;
+                    }
+                }, 32);
             }
         });
     }

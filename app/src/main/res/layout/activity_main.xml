@@ -46,7 +46,8 @@
             android:paddingRight="9dp"
             android:paddingTop="4dp"
             android:paddingBottom="4dp"
-            android:text="v3.1"
+            android:id="@+id/tvVersion"
+            android:text="v3.2"
             android:textColor="?attr/cChipText"
             android:textSize="11sp"
             android:textStyle="bold" />
@@ -527,7 +528,8 @@
             android:layout_weight="1"
             android:layout_marginStart="10dp"
             android:background="@drawable/bg_btn_ghost"
-            android:text="ffmpeg指令集大全"
+            android:text="FFmpeg常用指令集"
+            android:textAllCaps="false"
             android:textColor="?attr/cBtnGhostText"
             android:textSize="12sp"
             android:textStyle="bold" />
