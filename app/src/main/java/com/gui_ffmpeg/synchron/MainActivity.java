@@ -1863,16 +1863,15 @@ public class MainActivity extends Activity {
                 + (zip != null ? "\n附件：" + zip.getName() : "");
         new AlertDialog.Builder(this)
                 .setTitle("直接反馈")
-                .setMessage(summary + "\n\n实测邮箱应用（网易邮箱大师）只能自动填好其中一项：\n"
-                        + "· 带附件：收件人需手动粘贴（已复制到剪贴板）\n"
-                        + "· 自动填收件人：附件需手动添加（路径已复制）")
+                .setMessage(summary + "\n\n推荐「带附件发送」：收件人、主题、正文与调试包一次性填好；\n"
+                        + "若邮件应用没有带出附件，可改用「仅填收件人」再手动添加（zip 路径已复制）。")
                 .setPositiveButton("带附件发送", new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface d, int w) {
                         sendFeedbackWithAttachment(zip, issue);
                     }
                 })
-                .setNeutralButton("自动填收件人", new DialogInterface.OnClickListener() {
+                .setNeutralButton("仅填收件人", new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface d, int w) {
                         sendFeedbackMailto(zip, issue);
@@ -1882,13 +1881,13 @@ public class MainActivity extends Activity {
                 .show();
     }
 
-    /** 方式一：带附件（收件人手动粘贴，已复制到剪贴板） */
+    /** 方式一：带附件 + 收件人（用邮件专用的 message/rfc822 Intent，标准邮箱应用会同时填好收件人与附件） */
     private void sendFeedbackWithAttachment(File zip, String issue) {
         String subject = "[FFmpeg GUI v" + appVersion() + "] 问题反馈 · " + android.os.Build.MODEL;
         String body = buildFeedbackBody(issue, zip == null ? null : zip.getName());
         Uri stream = (zip != null && zip.exists()) ? shareUri(zip) : null;
         Intent mail = new Intent(Intent.ACTION_SEND);
-        mail.setType("*/*");
+        mail.setType("message/rfc822");
         mail.putExtra(Intent.EXTRA_EMAIL, new String[]{FEEDBACK_EMAIL});
         mail.putExtra(Intent.EXTRA_SUBJECT, subject);
         mail.putExtra(Intent.EXTRA_TEXT, body);
@@ -1899,24 +1898,51 @@ public class MainActivity extends Activity {
         }
         String mailPkg = findMailPackage();
         if (mailPkg != null) {
-            Intent direct = new Intent(mail);
-            direct.setPackage(mailPkg);
-            if (direct.resolveActivity(getPackageManager()) != null) {
+            String cls = findMailShareActivity(mail, mailPkg);
+            if (cls != null) {
                 try {
-                    copyToClipboard(FEEDBACK_EMAIL);
+                    Intent direct = new Intent(mail);
+                    direct.setComponent(new ComponentName(mailPkg, cls));
                     startActivity(direct);
-                    toast("已打开邮件（含附件）；收件人已复制：粘贴到收件人栏即可");
+                    toast("已打开邮件：收件人与调试包已填好，确认后发送");
                     return;
                 } catch (Exception ignored) {
                 }
             }
         }
+        // 回退：按附件优先的通用类型走系统选择器
+        Intent fallback = new Intent(mail);
+        fallback.setType("*/*");
         try {
             copyToClipboard(FEEDBACK_EMAIL);
-            startActivity(Intent.createChooser(mail, "选择邮件应用发送反馈"));
+            startActivity(Intent.createChooser(fallback, "选择邮件应用发送反馈"));
             toast("收件人已复制：" + FEEDBACK_EMAIL);
         } catch (Exception e) {
             openEmail(subject, body);
+        }
+    }
+
+    /** 在指定包内找出能处理「发送邮件」Action 的 Activity（message/rfc822），优先名字含 Mail 的 */
+    private String findMailShareActivity(Intent sendIntent, String pkg) {
+        try {
+            List<android.content.pm.ResolveInfo> list = getPackageManager()
+                    .queryIntentActivities(sendIntent, 0);
+            String first = null;
+            for (android.content.pm.ResolveInfo ri : list) {
+                if (ri.activityInfo == null || !pkg.equals(ri.activityInfo.packageName)) {
+                    continue;
+                }
+                String name = ri.activityInfo.name;
+                if (first == null) {
+                    first = name;
+                }
+                if (name != null && name.toLowerCase(Locale.US).contains("mail")) {
+                    return name;
+                }
+            }
+            return first;
+        } catch (Exception e) {
+            return null;
         }
     }
 
