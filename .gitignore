@@ -1,0 +1,7 @@
+# 构建产物
+app/build/
+.gradle/
+local.properties
+
+# 内置二进制（11MB，不入库；从 ffmpeg 静态构建获得）
+app/src/main/assets/ffmpeg
