@@ -22,8 +22,8 @@ public final class ThemeUtil {
 
     public static int getMode(Context c) {
         SharedPreferences p = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-        int m = p.getInt(KEY_THEME, MODE_DARK);
-        return (m < 0 || m > 2) ? MODE_DARK : m;
+        int m = p.getInt(KEY_THEME, MODE_LIGHT);
+        return (m < 0 || m > 2) ? MODE_LIGHT : m;
     }
 
     public static void setMode(Context c, int mode) {

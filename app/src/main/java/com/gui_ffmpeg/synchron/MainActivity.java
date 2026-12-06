@@ -155,7 +155,7 @@ public class MainActivity extends Activity {
             } else {
                 sb.append("path=").append(ffmpegBin.getAbsolutePath()).append("\n");
                 sb.append("exists=").append(ffmpegBin.exists()).append("\n");
-                sb.append("size=").append(ffmpegBin.length()).append(" (want 11154832)\n");
+                sb.append("size=").append(ffmpegBin.length()).append("\n");
                 sb.append("canExec=").append(ffmpegBin.canExecute()).append("\n");
                 sb.append("canRead=").append(ffmpegBin.canRead()).append("\n");
                 sb.append("setExec=").append(ffmpegBin.setExecutable(true, false)).append("\n");
@@ -233,25 +233,41 @@ public class MainActivity extends Activity {
             writeBiliTestLog(logPath, b.toString(), true);
             b.append("Shizuku exec(id) 开始…\n");
             writeBiliTestLog(logPath, b.toString(), true);
+            String viaProc = ShizukuShell.execViaProcess("id; echo ---; ls -d /storage/emulated/0/Android/data/tv.danmaku.bili/download 2>&1");
+            b.append("Shizuku newProcess(id) → ").append(viaProc == null ? "null"
+                    : viaProc.trim().replace("\n", " | ")).append('\n');
+            writeBiliTestLog(logPath, b.toString(), true);
             String sid = ShizukuShell.exec("id");
             b.append("Shizuku exec(id) → ").append(sid == null ? "null" : sid.trim().replace("\n", " | ")).append('\n');
             b.append("Shizuku diag: ").append(ShizukuShell.diagnose().replace("\n", " | ")).append('\n');
             writeBiliTestLog(logPath, b.toString(), true);
             b.append("[root]\n");
             writeBiliTestLog(logPath, b.toString(), true);
-            b.append("root: hasRoot=").append(hasRoot()).append('\n');
+            boolean rootOk = hasRoot();
+            if (rootOk) {
+                biliActive = BILI_MODE_ROOT;   // 后续 privExec 都走 root，避免 adb 未连接卡住
+            }
+            b.append("root: hasRoot=").append(rootOk).append('\n');
             writeBiliTestLog(logPath, b.toString(), true);
             String rid = execSu("id");
             b.append("root exec(id) → ").append(rid == null ? "null" : rid.trim().replace("\n", " | ")).append('\n');
             writeBiliTestLog(logPath, b.toString(), true);
+            if (opt.contains("log") && rootOk) {
+                b.append("\n[Shizuku 现场]\n");
+                b.append("ps: ").append(privExec("ps -A 2>/dev/null | grep -iE 'shizuku|moe.shizuku' | head -10")
+                        .replace("\n", " | ")).append('\n');
+                b.append("logcat: ").append(privExec("logcat -d -t 400 2>/dev/null | grep -iE"
+                        + " 'shizuku|UserService|BiliShell|TransactionTooLarge|FATAL EXCEPTION' | tail -25")
+                        .replace("\n", " | ")).append('\n');
+                b.append("mainlog: ").append(privExec("logcat -d -t 400 -b events 2>/dev/null | grep -iE"
+                        + " 'shizuku|am_proc_start|am_proc_died' | tail -15")
+                        .replace("\n", " | ")).append('\n');
+                writeBiliTestLog(logPath, b.toString(), true);
+            }
             if (opt.contains("adb")) {
                 b.append("[adb]\n");
-                try {
-                    String aid = BiliAdb.get(getApplicationContext()).exec("id");
-                    b.append("adb exec(id) → ").append(aid == null ? "null" : aid.trim().replace("\n", " | ")).append('\n');
-                } catch (Throwable t) {
-                    b.append("adb 不可用：").append(t.getClass().getSimpleName()).append('\n');
-                }
+                String aid = runAdbProbeWithTimeout(20000);
+                b.append("adb exec(id) → ").append(aid == null ? "null（未连接或超时）" : aid.trim().replace("\n", " | ")).append('\n');
             }
 
             // 两个空间的目录探查（双开空间找不到条目时定位用）
@@ -418,6 +434,41 @@ public class MainActivity extends Activity {
             b.append("\nEXCEPTION: ").append(t).append('\n');
         }
         writeBiliTestLog(logPath, b.toString());
+    }
+
+    /** adb 未连接时 openStream 可能长时间阻塞：包一层超时 */
+    private String runAdbProbeWithTimeout(long timeoutMs) {
+        final String[] box = new String[1];
+        final boolean[] done = new boolean[1];
+        Thread t = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                String r = null;
+                try {
+                    r = BiliAdb.get(getApplicationContext()).exec("id");
+                } catch (Throwable ignored) {
+                }
+                synchronized (box) {
+                    box[0] = r;
+                    done[0] = true;
+                    box.notifyAll();
+                }
+            }
+        });
+        t.setDaemon(true);
+        t.start();
+        synchronized (box) {
+            long deadline = System.currentTimeMillis() + timeoutMs;
+            while (!done[0] && System.currentTimeMillis() < deadline) {
+                try {
+                    box.wait(200);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+            return done[0] ? box[0] : null;
+        }
     }
 
     private void writeBiliTestLog(String path, String text) {
@@ -706,6 +757,7 @@ public class MainActivity extends Activity {
             public void run() {
                 try {
                     biliAutoTestIfFlagged();
+                    maybeAutoUpdate();
                 } catch (Throwable ignored) {
                 }
             }
@@ -766,7 +818,17 @@ public class MainActivity extends Activity {
             public void run() {
                 try {
                     File bin = new File(getFilesDir(), "ffmpeg");
-                    if (!bin.exists() || bin.length() == 0) {
+                    // 资产长度和已解压文件不一致就重新解压：升级 APK 换内置 ffmpeg 时能自动生效
+                    long assetLen = -1;
+                    try {
+                        android.content.res.AssetFileDescriptor afd = getAssets().openFd("ffmpeg");
+                        assetLen = afd.getLength();
+                        afd.close();
+                    } catch (Throwable ignored) {
+                    }
+                    boolean needExtract = !bin.exists() || bin.length() == 0
+                            || (assetLen > 0 && bin.length() != assetLen);
+                    if (needExtract) {
                         InputStream in = getAssets().open("ffmpeg");
                         OutputStream out = new FileOutputStream(bin);
                         byte[] buf = new byte[8192];
@@ -790,6 +852,7 @@ public class MainActivity extends Activity {
                                 selfTest();
                             }
                             biliAutoTestIfFlagged();
+                            maybeAutoUpdate();
                         }
                     });
                 } catch (Exception e) {
@@ -2280,7 +2343,14 @@ public class MainActivity extends Activity {
             public void run() {
                 final boolean shiz = shizukuInstalled();
                 final boolean shizOk = shiz && ShizukuShell.granted();
-                final boolean root = hasRoot();
+                final boolean rootOk = hasRoot();
+                final int resolved;
+                if (cur == BILI_MODE_AUTO) {
+                    resolved = (shizOk && !ShizukuShell.recentlyFailed())
+                            ? BILI_MODE_SHIZUKU : (rootOk ? BILI_MODE_ROOT : BILI_MODE_TRAD);
+                } else {
+                    resolved = cur;
+                }
                 ui.post(new Runnable() {
                     @Override
                     public void run() {
@@ -2291,9 +2361,12 @@ public class MainActivity extends Activity {
                         b.append("当前：").append(BILI_MODE_NAMES[cur]).append(" · 本机：");
                         b.append("Shizuku ").append(!shiz ? "未运行"
                                 : (shizOk ? "已授权" : "未授权"));
-                        b.append(" / root ").append(root ? "可用" : "未授权");
+                        b.append(" / root ").append(rootOk ? "可用" : "未授权");
                         b.append(" / 传统 始终可用");
                         subtitle[0].setText(b.toString());
+                        // 「自动」后面跟当前实际通道
+                        updatePanelButtonLabel(root, "自动", "自动（当前："
+                                + BILI_MODE_NAMES[resolved] + "）");
                     }
                 });
             }
@@ -2996,6 +3069,12 @@ public class MainActivity extends Activity {
         if (!checkReady()) {
             return;
         }
+        if (loadBiliIndex().isEmpty()) {
+            // 第一次读取要过通道、扫两个空间，可能慢一点：状态栏 + 小窗都提示一下
+            setStatus("B站缓存：第一次读取可能较慢，请耐心等待……");
+            toast("第一次读取可能较慢，请耐心等待……");
+            appendLog("[信息] B站缓存：第一次读取，正在扫描缓存目录");
+        }
         LinearLayout root = panelRoot("B站缓存", "正在读取缓存目录…");
         panelCard(root).addView(panelMessage("稍候…"));
         panelBack(root, null, null);
@@ -3014,10 +3093,18 @@ public class MainActivity extends Activity {
                     });
                     return;
                 }
-                java.util.List<BiliItem> items = scanBiliChannel(mode);
+                int first = mode;
+                if (first == BILI_MODE_SHIZUKU && ShizukuShell.recentlyFailed()) {
+                    // Shizuku 最近失败过：自动模式下优先走 root，避免每次白等 40 秒
+                    if (hasRoot()) {
+                        first = BILI_MODE_ROOT;
+                        appendLog("[信息] B站缓存：Shizuku 最近失败过，先用 root 通道");
+                    }
+                }
+                java.util.List<BiliItem> items = scanBiliChannel(first);
                 // 自动方式下首选通道失败就换另一条再试一次
                 if (items == null && biliMode() == BILI_MODE_AUTO) {
-                    int alt = mode == BILI_MODE_SHIZUKU ? BILI_MODE_ROOT : BILI_MODE_SHIZUKU;
+                    int alt = first == BILI_MODE_SHIZUKU ? BILI_MODE_ROOT : BILI_MODE_SHIZUKU;
                     if ((alt == BILI_MODE_ROOT && hasRoot())
                             || (alt == BILI_MODE_SHIZUKU && shizukuReady())) {
                         items = scanBiliChannel(alt);
@@ -4736,6 +4823,59 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** 递归找按钮、按前缀改文字：「自动」后面显示当前通道用 */
+    private boolean updatePanelButtonLabel(android.view.ViewGroup parent, String startsWith, String newText) {
+        for (int i = 0; i < parent.getChildCount(); i++) {
+            android.view.View v = parent.getChildAt(i);
+            if (v instanceof android.widget.Button) {
+                String t = ((android.widget.Button) v).getText().toString();
+                if (t.startsWith(startsWith)) {
+                    ((android.widget.Button) v).setText(newText);
+                    return true;
+                }
+            } else if (v instanceof android.view.ViewGroup) {
+                if (updatePanelButtonLabel((android.view.ViewGroup) v, startsWith, newText)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** 自更新：把新 APK 放到 Download/ffmpeg-gui/auto-update.apk，App 启动/回前台时用 root 静默安装并重启自己 */
+    private static long autoUpdateStartedAt = 0;
+
+    private void maybeAutoUpdate() {
+        final File apk = new File(OUT_DIR + "/auto-update.apk");
+        if (!apk.isFile() || apk.length() < 1024 * 1024) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (autoUpdateStartedAt != 0 && now - autoUpdateStartedAt < 30000) {
+            return;
+        }
+        autoUpdateStartedAt = now;
+        final String apkPath = apk.getAbsolutePath();
+        final String logPath = LOG_DIR + "/auto-update.log";
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    String cmd = "mkdir -p '" + LOG_DIR + "'; "
+                            + "echo \"== auto-update\" > '" + logPath + "'; "
+                            + "pm install -r '" + shq(apkPath) + "' >> '" + logPath + "' 2>&1; "
+                            + "echo \"PM_RC=$?\" >> '" + logPath + "'; "
+                            + "grep -q Success '" + logPath + "' && rm -f '" + shq(apkPath) + "'; "
+                            + "am start -n com.gui_ffmpeg.synchron/.MainActivity >> '" + logPath + "' 2>&1; "
+                            + "echo DONE >> '" + logPath + "'";
+                    execSu(cmd);
+                } catch (Throwable t) {
+                    logError("自动更新异常：" + t);
+                }
+            }
+        }).start();
+    }
+
     private Runnable toMore() {
         return new Runnable() {
             @Override
@@ -4811,7 +4951,7 @@ public class MainActivity extends Activity {
         LinearLayout card = panelCard(root);
 
         LinearLayout row1 = panelRow(card);
-        Button bTheme = panelButton("深色模式 · " + ThemeUtil.MODE_NAMES[ThemeUtil.getMode(this)],
+        Button bTheme = panelButton("外观：" + ThemeUtil.MODE_NAMES[ThemeUtil.getMode(this)],
                 R.drawable.bg_btn_muted, R.attr.cBtnMutedText);
         bTheme.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -4851,25 +4991,39 @@ public class MainActivity extends Activity {
         ref[0] = panelShow(root);
     }
 
-    /** 深色模式（同款面板） */
+    /** 外观：浅色/深色一行，跟随系统整行（与第一行等宽），当前项标「（当前）」 */
     private void showThemePicker() {
         final int current = ThemeUtil.getMode(this);
-        String[] labels = new String[ThemeUtil.MODE_NAMES.length];
-        for (int i = 0; i < labels.length; i++) {
-            labels[i] = (i == current ? "✓ " : "") + ThemeUtil.MODE_NAMES[i];
-        }
-        showActionsPanel("深色模式", "选择后立即生效", labels, toMore(), new PanelAction() {
+        final AlertDialog[] ref = new AlertDialog[1];
+        LinearLayout root = panelRoot("外观", "选择后立即生效");
+        LinearLayout card = panelCard(root);
+        LinearLayout row1 = panelRow(card);
+        addThemeButton(row1, ThemeUtil.MODE_LIGHT, "浅色", current);
+        addThemeButton(row1, ThemeUtil.MODE_DARK, "深色", current);
+        LinearLayout row2 = panelRow(card);
+        addThemeButton(row2, ThemeUtil.MODE_SYSTEM, "跟随系统", current);
+        panelBack(root, ref, toMore());
+        ref[0] = panelShow(root);
+    }
+
+    private void addThemeButton(LinearLayout row, final int mode, String name, int current) {
+        boolean isCur = mode == current;
+        Button b = panelButton(name + (isCur ? "（当前）" : ""),
+                isCur ? R.drawable.bg_btn_primary : R.drawable.bg_btn_muted,
+                isCur ? R.attr.cBtnPrimaryText : R.attr.cBtnMutedText);
+        b.setOnClickListener(new View.OnClickListener() {
             @Override
-            public void run(int which) {
-                if (which == current) {
+            public void onClick(View v) {
+                if (mode == ThemeUtil.getMode(MainActivity.this)) {
                     showMorePanel();
                     return;
                 }
-                ThemeUtil.setMode(MainActivity.this, which);
+                ThemeUtil.setMode(MainActivity.this, mode);
                 sReopenMoreAfterRecreate = true;
                 recreate();
             }
         });
+        row.addView(b);
     }
 
     /** 「关于」（同款面板） */

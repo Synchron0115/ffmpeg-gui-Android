@@ -259,3 +259,35 @@ cp -a /mnt/disk/env/musl-cross/. /root/musl-cross/
 | `F:\DHS\Workspace\Expand\ffbuild\ssh\dsh_key` | 登录构建虚拟机的私钥 |
 | 构建机 `/root/ffmpeg-build/` | 二进制副本 + 本文件副本 |
 | 构建机 `/mnt/disk/env/` | 持久化的 `src/`（含 ffmpeg-9.1 构建树）、`musl-cross/`、`logs/` |
+
+---
+
+## 8. v3.3 重新构建：加入 AV1 解码（libdav1d）
+
+B站 缓存里大量是 AV1 编码（实测 21 条里 7 条），旧二进制没编 AV1 解码器，无法「转 H.264」。
+v3.3 用同一套 configure 能力重编了一版，**只新增 AV1 解码能力**：
+
+| 项目 | 值 |
+|---|---|
+| 大小 | 13,309,280 字节（约 12.7 MiB） |
+| SHA256 | `05f6a6117c6a21d82a7cecc967b2756b73bc8121d7cf47540960bf040e116ac9` |
+| 格式 | ELF 64-bit AArch64，`ET_EXEC`，静态链接、已 strip，无 PT_INTERP / DT_NEEDED |
+| 工具链 | 本机原生 `musl-gcc 13.3`（aarch64-linux-musl，静态 ABI 与旧版一致） |
+| FFmpeg | 9.1 |
+| 新增依赖 | libdav1d 1.5.0（BSD-2-Clause） |
+
+### 相对旧配置的增量
+
+```
+--enable-libdav1d --enable-decoder=libdav1d --enable-parser=av1
+```
+
+其余 `--enable-*` 能力清单（协议/解封装/解码/编码/滤镜/BSF 七组）与 v3.1/v3.2 的
+11,154,832 字节版本逐项对齐，无删减。
+
+### 验证
+
+- `ffmpeg -decoders` 出现 `V..... libdav1d  dav1d AV1 decoder by VideoLAN (codec av1)`
+- AV1/MP4、AV1/WebM → H.264 实测转码成功；10 秒全片 1.4 s 出片
+- 真机（Redmi K70 / Android 16）实测：B站 AV1 缓存 10 秒片段转 H.264 用时 6.3 s，产物 3.49 MB
+- 静态依赖检查：`PT_INTERP` / `DT_NEEDED` 均不存在，可直接在 Android shell 执行

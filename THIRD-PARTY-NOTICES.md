@@ -12,6 +12,7 @@
 | libx264 | 与 FFmpeg 9.1 配套 | GPL-2.0-or-later | H.264 编码 | https://www.videolan.org/developers/x264.html |
 | LAME（libmp3lame） | 与 FFmpeg 9.1 配套 | LGPL-2.0-or-later | MP3 编码 | https://lame.sourceforge.io/ |
 | libvorbis | 与 FFmpeg 9.1 配套 | BSD-3-Clause | Vorbis 音频编码 | https://xiph.org/vorbis/ |
+| libdav1d（dav1d） | 1.5.0 | BSD-2-Clause | AV1 视频解码（B站 AV1 缓存转 H.264 需要） | https://code.videolan.org/videolan/dav1d |
 | zlib | 与 FFmpeg 9.1 配套 | Zlib | 压缩支持 | https://zlib.net/ |
 | Mbed TLS | 与 FFmpeg 9.1 配套 | Apache-2.0 | TLS（https 协议支持） | https://www.trustedfirmware.org/projects/mbed-tls/ |
 | musl libc | 与 FFmpeg 9.1 配套 | MIT | 静态 C 运行库 | https://musl.libc.org/ |
@@ -59,7 +60,7 @@ Shizuku 在 shell uid 下常驻一个小服务，App 通过 binder 调用读取�
   FFmpeg 源码可从 <https://ffmpeg.org/download.html> 获取，建议使用与本项目构建一致的 9.1 版本。
 - **构建配置**：随 App 分发的静态二进制的完整 `configure` 参数、工具链与校验值记录在
   [docs/ffmpeg-build.md](docs/ffmpeg-build.md)。
-- **可复现**：`app/src/main/assets/ffmpeg` 不入库（11MB），按其构建说明即可得到同等二进制；
+- **可复现**：`app/src/main/assets/ffmpeg` 不入库（约 12.7MB），按其构建说明即可得到同等二进制；
   也可在运行中的 App 内用「帮助与反馈 → 开源许可」查看本声明。
 - **许可证全文**：GPL-3.0 全文见 [LICENSE](LICENSE)；其它组件许可证全文见 `licenses/` 目录。
 

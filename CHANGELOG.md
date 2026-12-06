@@ -9,50 +9,62 @@
 
 ---
 
-## [v3.3] - 2026-12-06
+## [v3.3] - 2026-12-07
 
 ### 新增
-- **B站缓存浏览与合成**：首页「B站合成」改为「B站缓存」，点开后直接读 `entry.json` 的 `title`
-  与同目录 `cover.jpg`，用双栏分页卡片（每页 6 个、封面圆角、点按 0.2s 缩放动效）展示缓存；
-  点卡片进入预览页，显示封面、标题、大小、清晰度、时长与位置，再选择合成方式：
+- **B站缓存浏览与合成**（首页「B站合成」→「B站缓存」）：直接读 B站 缓存目录里 `entry.json` 的
+  `title`/`page_data`/`quality_pithy_description` 与同目录 `cover.jpg`，双栏分页卡片展示（每页 6 个、
+  封面圆角、点按 0.2s 缩放动效）；点卡片进预览页看封面/大小/清晰度/时长/编码/来源路径，
+  再选合成方式（附时间与兼容性说明）：
   - **-c 流合并**：只复制轨道，几秒完成，画面无损；源是 AV1/HEVC 时部分老播放器打不开
-  - **转 H.264**：重编码，耗时约视频时长的 1/3～1 倍，兼容性最好，画质略有损失、体积可能变大
-  预览页会后台探测编码：内置 ffmpeg 未编译 AV1 解码器，遇到 AV1 缓存会禁用转码按钮并说明原因。
-- **B站缓存的五种访问方式**（可随时切换，设置持久化；模式页会显示本机各方式是否可用）：
-  - **自动**：Shizuku → root → 传统 依次尝试（默认）
-  - **Shizuku**：无 root 也能用。借 Shizuku 以 shell 身份读缓存，首次弹一次授权框；
-    未装 Shizuku 时安全回退传统方式，不影响启动
-  - **root**：`su` 直接把原始缓存导入到可读位置（首次弹 root 授权）
-  - **adb**：App 内直接完成**无线调试**（配对 + 连接 + 执行命令），不需要电脑、不需要 root；
-    也保留「电脑拉起」：给出一条 `adb shell` 命令，在电脑上执行一次即可导入
-    （实现：源码引入 libadb-android 并去掉 BouncyCastle，配对用 spake2-java；增量约 78KB）
-  - **传统**：手动复制到 `Download/ffmpeg-gui/bili-cache`，**纯净环境（无 root / 无 Shizuku / 无电脑）下的基线方式**
-  3.2 的「手动选 video.m4s / audio.m4s」流程完整保留，入口在列表页「手动选文件」。
-- 首页按钮文案「B站合成」→「B站缓存」。
+  - **转 H.264**：重编码，兼容性最好；v3.3 起内置 ffmpeg 加入 **libdav1d（AV1 解码器）**，AV1 缓存也能转了
+- **直读原始缓存，不复制大文件**：合成时由 shell 端 ffmpeg 直接读
+  `/storage/emulated/0/Android/data/tv.danmaku.bili/download/...`、把成品写到 `Download/ffmpeg-gui/`，
+  只占成品大小的空间（不再先把几 GB 的 `video.m4s` 拷进 App 目录）。
+- **读取到的缓存路径会记住**：首次扫描后把两个空间的原始路径和条目索引存下来，
+  下次点「B站缓存」直接进列表（列表页有「刷新」重新扫描）。
+- **双开应用来源标记**：来自 `/storage/emulated/999/...`（双开/多用户空间）的条目标「双开」角标
+  （两个重叠圆角方块的系统双开标志 + `999`），列表标题栏也会显示「双开 N」。
+- **访问方式与通道自检**：Shizuku / root / adb（无线调试）/ 传统 四种方式可随时切换，持久化；
+  访问方式页的「自动」后显示当前实际通道（如 `自动（当前：root）`），并新增「通道自检」页：
+  逐条跑 Shizuku / root / adb 的 `id` 与 B站 缓存目录，把结果和失败原因直接显示出来。
+- **Shizuku 通道改为服务端远程进程**：不再依赖拉起 App 自己的 user service
+  （原来会卡在 20s 绑定超时），直接用 Shizuku 服务端 `newProcess` 执行 shell 命令，读缓存稳定可用；
+  Shizuku 失败过会自动在「自动」模式里先用 root，避免每次白等。
+- **传统方式改为直接选文件**（3.2 的方式）：点「B站缓存」→「选文件合成」/列表页「选文件合成」，
+  依次弹出系统文件选择器选 `video.m4s` 与 `audio.m4s`，**不再要求把缓存手动复制到任何「缓存区」**。
 
-### 修复（开发期实机反馈）
-- **启动即闪退**：v3.3 开发版首次安装后打开就退出。原因是打包了 Shizuku 的 `ShizukuProvider`，
-  它默认会做 **Sui 自动初始化**：`Sui.requestBinder()` 里反射 `android.os.ServiceManager` 的那几行
-  不在该方法的 try 范围内，而本项目 `targetSdk=28` 恰好落在隐藏 API 限制范围内，
-  ValueError/反射异常一旦抛出就会让 `ContentProvider.onCreate` 失败，进程起不来。
-  修复：新增 `App`（自定义 Application），在 `onCreate` 里先调
-  `ShizukuProvider.disableAutomaticSuiInitialization()`（该 API 就是给第三方 App 关掉 Sui 初始化用的），
-  再安装全局崩溃捕获——把未捕获异常堆栈写到 `Download/ffmpeg-gui/Log/crash_<时间戳>.log`，
-  便于没有 logcat 权限时定位问题。
+### 变更（UI 细节，按实机反馈）
+- 外观：**首次安装默认浅色主题**；「更多 → 外观」面板改为「浅色 / 深色」一行、
+  「跟随系统」整行（与第一行等宽），当前项标「（当前）」；「更多」页按钮显示 `外观：当前模式`。
+- 「B站缓存」第一次读取时状态栏提示「第一次读取可能较慢，请耐心等待……」并弹小窗提醒。
+- 列表分页条与「访问方式 / 刷新 / 选文件合成」移到滚动区外，不用滑到底也能点。
 
-### 说明
-- **为什么需要额外方式**：Android 11 起系统对其他应用的 `Android/data` 做了硬性隐藏——
-  普通应用直接读被拒、文件选择器里连 `Android` 下的 `data` 都不显示、
-  「所有文件访问权限」（MANAGE_EXTERNAL_STORAGE）也不包含其他应用的 `Android/data`。
-  本机 Android 16 实测同样如此，因此改为「App 内浏览 + 某种导入方式」的组合。
-- hook（LSPosed 注入）方案经评估砍掉：进程内 hook 无法绕过 FUSE 层限制（限制在内核/FUSE 层，不在 Java 层），
-  跨进程注入 B站必须 root 或框架；即便装了 LSPosed，配套模块也要额外框架 + 重启，且随 B站更新易失效。
-  无 root 的自动需求改用 Shizuku 方案补齐（等价于用户授权的 adb 调试通道，不使用 root、不利用漏洞）。
-- Shizuku 依赖以 Apache-2.0 引入官方 `api`/`provider`（约 32KB，纯 Java 无 Kotlin），
-  版权与许可声明已加入 `THIRD-PARTY-NOTICES.md` 与 APK 内的「开源许可与第三方声明」。
+### 修复
+- **升级 APK 后内置 ffmpeg 不更新**：原来只判断 `files/ffmpeg` 是否存在，换 APK 里的新二进制不会重新解压；
+  现在比较 APK 内资产长度，不一致就重新解压（v3.3 换 AV1 版 ffmpeg 时发现并修复）。
+- **启动即闪退**（开发期）：打包的 `ShizukuProvider` 默认做 Sui 自动初始化，反射隐藏 API 在
+  `targetSdk=28` 下会抛异常使 `ContentProvider.onCreate` 失败。修复：自定义 `App` 先调
+  `ShizukuProvider.disableAutomaticSuiInitialization()`，并装全局崩溃捕获，把堆栈写到
+  `Download/ffmpeg-gui/Log/crash_<时间戳>.log`。
+- 根通道首次检测放到后台线程，避免 `su` 授权框卡住主线程。
+
+### 说明 / 已知
+- **为什么需要额外方式**：Android 11 起系统硬性隐藏其他应用的 `Android/data`（直接读被拒、
+  文件选择器里不显示、`MANAGE_EXTERNAL_STORAGE` 也不包含），本机 Android 16 实测同样如此。
+  因此「直读」需要 Shizuku / root / adb 之一；纯环境（都没有）就退回**传统选文件方式**，不影响使用。
+- hook（LSPosed 注入）方案经评估砍掉：限制在 FUSE/内核层，进程内 hook 绕不过，且随 B站 更新易失效。
+- **adb 无线调试方式**（App 内配对 + 连接）代码已就绪，但尚未在真机走完完整配对流程验证；
+  电脑 `adb shell` 拉起方式理论可用。
+- 本机实测：主空间 54 个缓存目录中解析出 21 个可合成条目（其余只有历史残留目录）；
+  双开空间 `/storage/emulated/999/.../download` 当前为空（0 条），所以暂未出现「双开」角标实物。
+- 内置 ffmpeg 重新构建：新增 `libdav1d 1.5.0`（BSD-2-Clause）+ `av1` parser，其它能力与旧版逐项对齐；
+  11.2MB → 12.7MB。构建信息见 `docs/ffmpeg-build.md`，许可声明见 `THIRD-PARTY-NOTICES.md`。
+- Shizuku（Apache-2.0）以官方 `api`/`provider`/`aidl`/`shared` 引入；libadb-android（GPL-3.0-or-later OR Apache-2.0）
+  与 spake2-java（LGPL-3.0）源码引入，许可声明同上。
 
 ### 变更
-- 版本号 3.3（versionCode 33）；构建新增 `libs/`（Shizuku API/Provider）与手写 Binder 接口 `IBiliShell`。
+- 版本号 3.3（versionCode 33）；构建新增 `libs/`（Shizuku 4 个 jar）与手写 Binder 接口 `IBiliShell`。
 
 ## [v3.2] - 2026-12-06
 

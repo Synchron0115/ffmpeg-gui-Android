@@ -23,7 +23,9 @@ public final class ShizukuShell {
     /** peekUserService 的返回值（0=服务已在运行） */
     private static String lastPeek = "";
     /** bind 最长等待：第一次拉起 user service 可能要好几秒 */
-    private static final long BIND_TIMEOUT_MS = 15000;
+    private static final long BIND_TIMEOUT_MS = 20000;
+    /** 最近一次失败时间：失败后本进程内优先走别的通道，别每次卡 40 秒 */
+    private static volatile long lastFailAt = 0;
 
     private static final ServiceConnection CONN = new ServiceConnection() {
         @Override
@@ -78,6 +80,16 @@ public final class ShizukuShell {
 
     public static String lastError() {
         return lastError;
+    }
+
+    /** 最近 10 分钟内失败过（超时/未连接）就返回 true，调用方可优先用别的通道 */
+    public static boolean recentlyFailed() {
+        long t = lastFailAt;
+        return t != 0 && System.currentTimeMillis() - t < 10 * 60 * 1000L;
+    }
+
+    public static void resetFailure() {
+        lastFailAt = 0;
     }
 
     /** 通道自检信息（给面板显示，方便定位为什么读不到缓存） */
@@ -167,6 +179,7 @@ public final class ShizukuShell {
                 bound = false;
                 lastError = "bind 超时（" + (BIND_TIMEOUT_MS / 1000) + "s 内服务未连接，peek="
                         + lastPeek + "）";
+                lastFailAt = System.currentTimeMillis();
             }
             return remote != null;
         }
@@ -174,6 +187,75 @@ public final class ShizukuShell {
 
     /** 外层总超时：Shizuku 的 binder 调用偶尔会卡住，卡住就放弃，让调用方回落别的通道 */
     private static final long EXEC_TIMEOUT_MS = 40000;
+
+    /** 取 Shizuku 服务端的 IShizukuService（与 API 内部走同一个 binder） */
+    private static moe.shizuku.server.IShizukuService service() {
+        try {
+            android.os.IBinder b = rikka.shizuku.Shizuku.getBinder();
+            return b == null ? null : moe.shizuku.server.IShizukuService.Stub.asInterface(b);
+        } catch (Throwable t) {
+            lastError = "取服务 binder 失败: " + t;
+            return null;
+        }
+    }
+
+    /**
+     * 直接让 Shizuku 服务端开一个 shell 进程执行命令（等价于最早的 Shizuku.newProcess）。
+     * 比 user service 稳：不需要拉起我们自己的 Service 进程。
+     */
+    public static String execViaProcess(String cmd) {
+        if (!granted()) {
+            lastError = "未授权或 binder 不可用";
+            return null;
+        }
+        moe.shizuku.server.IShizukuService svc = service();
+        if (svc == null) {
+            return null;
+        }
+        android.os.ParcelFileDescriptor pfd = null;
+        java.io.InputStream in = null;
+        try {
+            moe.shizuku.server.IRemoteProcess rp = svc.newProcess(
+                    new String[]{"/system/bin/sh", "-c", cmd}, null, null);
+            if (rp == null) {
+                lastError = "newProcess 返回 null";
+                return null;
+            }
+            pfd = rp.getInputStream();
+            in = new android.os.ParcelFileDescriptor.AutoCloseInputStream(pfd);
+            java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[16 * 1024];
+            int n;
+            int total = 0;
+            while ((n = in.read(buf)) > 0) {
+                bos.write(buf, 0, n);
+                total += n;
+                if (total > 3 * 1024 * 1024) {
+                    break;
+                }
+            }
+            int rc = rp.waitFor();
+            String out = new String(bos.toByteArray(), "UTF-8");
+            lastError = "";
+            return out + "\n__RC__=" + rc;
+        } catch (Throwable t) {
+            lastError = "newProcess 失败: " + t;
+            return null;
+        } finally {
+            if (in != null) {
+                try {
+                    in.close();
+                } catch (Exception ignored) {
+                }
+            }
+            if (pfd != null) {
+                try {
+                    pfd.close();
+                } catch (Exception ignored) {
+                }
+            }
+        }
+    }
 
     /** 以 shell 身份执行命令；失败返回 null */
     public static String exec(final String cmd) {
@@ -208,6 +290,7 @@ public final class ShizukuShell {
             }
             if (!done[0]) {
                 lastError = "exec 超时（" + (EXEC_TIMEOUT_MS / 1000) + "s，Shizuku binder 卡住）";
+                lastFailAt = System.currentTimeMillis();
                 return null;
             }
             return box[0];
@@ -219,6 +302,12 @@ public final class ShizukuShell {
             lastError = "未授权或 binder 不可用";
             return null;
         }
+        // 首选：Shizuku 服务端远程进程（不需要 user service 连接）
+        String viaProcess = execViaProcess(cmd);
+        if (viaProcess != null) {
+            return viaProcess;
+        }
+        // 回退：user service
         if (!bind()) {
             // 第二次再试：第一次拉起 user service 可能刚好失败/超时
             synchronized (LOCK) {
