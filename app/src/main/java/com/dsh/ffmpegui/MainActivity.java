@@ -16,6 +16,7 @@ import android.os.Bundle;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.StrictMode;
 import android.provider.DocumentsContract;
 import android.provider.MediaStore;
 import android.provider.OpenableColumns;
@@ -45,6 +46,8 @@ public class MainActivity extends Activity {
 
     /* ---------- 常量 ---------- */
     private static final String OUT_DIR = "/sdcard/Download/ffmpeg-gui";
+    private static final String INFO_DIR = OUT_DIR + "/属性信息";
+    private static final String LOG_DIR = OUT_DIR + "/Log";
     private static final int REQ_FILE = 100;
     private static final int REQ_TREE = 101;
     private static final int REQ_MULTI = 102;
@@ -58,7 +61,8 @@ public class MainActivity extends Activity {
     private static final String[] VIDEO_EXT = {".mp4", ".mkv", ".mov", ".webm", ".avi", ".flv", ".m4v", ".ts", ".3gp", ".wmv"};
 
     /* ---------- 控件 ---------- */
-    private TextView tvInput, tvStatus, tvLog, tvLink;
+    private TextView tvInput, tvStatus, tvLog;
+    private Button btnOpenFolder, btnHelp;
     private Button btnPick, btnPickFolder, btnInfo, btnAudio, btnCompress, btnGif, btnSnap, btnTest10;
     private Button btnBili, btnConcat, btnMusic, btnBatchMp3, btnBatchCompress, btnRun, btnCancel, btnClear;
     private EditText etExtra, etFullCmd;
@@ -66,8 +70,15 @@ public class MainActivity extends Activity {
 
     /* ---------- 状态 ---------- */
     private final Handler ui = new Handler(Looper.getMainLooper());
-    private final StringBuilder logBuf = new StringBuilder();
+    /** static：深浅色切换会重建 Activity，日志需保留 */
+    private static final StringBuilder logBuf = new StringBuilder();
     private long lastLogUpdate = 0;
+
+    /** static：重建后恢复用户已选路径 */
+    private static String sSelectedPath = null;
+    private static String sSelectedFolder = null;
+
+    private java.io.OutputStreamWriter logWriter = null;
 
     private File ffmpegBin;
     private boolean ready = false;
@@ -128,13 +139,16 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        // 允许 file:// 打开文件夹
+        StrictMode.setVmPolicy(new StrictMode.VmPolicy.Builder().build());
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
 
         tvInput = (TextView) findViewById(R.id.tvInput);
         tvStatus = (TextView) findViewById(R.id.tvStatus);
         tvLog = (TextView) findViewById(R.id.tvLog);
-        tvLink = (TextView) findViewById(R.id.tvLink);
+        btnOpenFolder = (Button) findViewById(R.id.btnOpenFolder);
+        btnHelp = (Button) findViewById(R.id.btnHelp);
         svLog = (ScrollView) findViewById(R.id.svLog);
         btnPick = (Button) findViewById(R.id.btnPick);
         btnPickFolder = (Button) findViewById(R.id.btnPickFolder);
@@ -155,7 +169,6 @@ public class MainActivity extends Activity {
         etExtra = (EditText) findViewById(R.id.etExtra);
         etFullCmd = (EditText) findViewById(R.id.etFullCmd);
 
-        tvLink.setPaintFlags(tvLink.getPaintFlags() | Paint.UNDERLINE_TEXT_FLAG);
 
         btnPick.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -261,12 +274,36 @@ public class MainActivity extends Activity {
                 setStatus("日志已清空");
             }
         });
-        tvLink.setOnClickListener(new View.OnClickListener() {
+        btnHelp.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 startActivity(new Intent(MainActivity.this, WebActivity.class));
             }
         });
+        btnOpenFolder.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openOutputFolder();
+            }
+        });
+
+        // 恢复重建前状态（切深浅色导致 Activity 重建）
+        if (sSelectedPath != null) {
+            selectedPath = sSelectedPath;
+            tvInput.setText(sSelectedPath);
+        }
+        if (sSelectedFolder != null) {
+            selectedFolder = sSelectedFolder;
+        }
+        if (logBuf.length() > 0) {
+            tvLog.setText(logBuf.toString());
+            svLog.post(new Runnable() {
+                @Override
+                public void run() {
+                    svLog.fullScroll(View.FOCUS_DOWN);
+                }
+            });
+        }
 
         ensurePermissions();
         checkIntent(getIntent());
@@ -409,6 +446,7 @@ public class MainActivity extends Activity {
                 return;
             }
             selectedFolder = dir;
+            sSelectedFolder = dir;
             tvInput.setText("文件夹：" + dir);
             setStatus("已选择文件夹：" + dir + "（点批量按钮开始）");
         } else if (requestCode == REQ_MULTI) {
@@ -454,6 +492,7 @@ public class MainActivity extends Activity {
             doMusicMix();
         } else {
             selectedPath = path;
+            sSelectedPath = path;
             tvInput.setText(path);
             setStatus("已选择：" + path);
         }
@@ -570,6 +609,7 @@ public class MainActivity extends Activity {
         }
         final File in = new File(selectedPath);
         running = true;
+        startLogFile("属性");
         setStatus("属性信息：正在读取 " + in.getName() + " …");
         new Thread(new Runnable() {
             @Override
@@ -593,7 +633,7 @@ public class MainActivity extends Activity {
                     out.append("执行异常: ").append(e).append('\n');
                 }
                 String md = buildInfoMd(in, out.toString());
-                File dir = new File(OUT_DIR);
+                File dir = new File(INFO_DIR);
                 dir.mkdirs();
                 String base = in.getName();
                 int dot = base.lastIndexOf('.');
@@ -608,18 +648,14 @@ public class MainActivity extends Activity {
                 } catch (Exception e) {
                     appendLog("写 md 失败: " + e);
                 }
+                closeLogFile();
                 running = false;
-                final String mdPath = mdFile.getAbsolutePath();
                 ui.post(new Runnable() {
                     @Override
                     public void run() {
                         if (mdFile.exists()) {
-                            setStatus("属性信息已生成：" + mdPath);
-                            Intent i = new Intent(MainActivity.this, MdActivity.class);
-                            i.putExtra("md_file", mdPath);
-                            i.putExtra("title", in.getName() + " · 属性");
-                            i.putExtra("dark", isNight());
-                            startActivity(i);
+                            setStatus("属性信息已生成：" + mdFile.getAbsolutePath());
+                            showInfoDialog(in.getName(), mdFile);
                         } else {
                             setStatus("属性信息生成失败，见日志");
                         }
@@ -629,37 +665,265 @@ public class MainActivity extends Activity {
         }).start();
     }
 
+    /** 属性信息生成后的提示：完整路径 + 查看/打开文件夹 */
+    private void showInfoDialog(String name, final File mdFile) {
+        if (isFinishing()) {
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("属性信息已生成")
+                .setMessage("文件：" + name + "\n\n已输出至：\n\n" + mdFile.getAbsolutePath())
+                .setPositiveButton("查看", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int w) {
+                        Intent i = new Intent(MainActivity.this, MdActivity.class);
+                        i.putExtra("md_file", mdFile.getAbsolutePath());
+                        i.putExtra("title", mdFile.getName());
+                        i.putExtra("dark", isNight());
+                        startActivity(i);
+                    }
+                })
+                .setNeutralButton("打开文件夹", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int w) {
+                        openOutputFolder();
+                    }
+                })
+                .setNegativeButton("关闭", null)
+                .show();
+    }
+
     /** 是否处于系统深色模式 */
     private boolean isNight() {
         int mode = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
         return mode == Configuration.UI_MODE_NIGHT_YES;
     }
 
-    /** 由 ffmpeg 输出构造 Markdown 属性报告 */
+    /** 由 ffmpeg 输出构造详细的中文 Markdown 属性报告 */
     private String buildInfoMd(File in, String ffOut) {
         StringBuilder md = new StringBuilder();
         md.append("# 媒体属性信息\n\n");
-        md.append("- **文件**：").append(in.getAbsolutePath()).append("\n");
-        md.append("- **文件名**：").append(in.getName()).append("\n");
-        md.append("- **大小**：").append(human(in.length()))
-                .append("（").append(in.length()).append(" 字节）\n");
-        md.append("- **生成时间**：").append(ts()).append("\n\n");
 
-        md.append("## 关键信息\n\n");
-        boolean any = false;
-        for (String line : ffOut.split("\n")) {
+        md.append("## 基本信息\n\n");
+        md.append("- **文件路径**：`").append(in.getAbsolutePath()).append("`\n");
+        md.append("- **文件名**：").append(in.getName()).append("\n");
+        md.append("- **文件大小**：").append(human(in.length()))
+                .append("（").append(in.length()).append(" 字节）\n");
+        md.append("- **生成时间**：").append(ts()).append("\n");
+
+        String container = null;
+        String duration = null;
+        String totalBitrate = null;
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("Input #0, ([^,]+), from '").matcher(ffOut);
+        if (m.find()) {
+            container = m.group(1);
+        }
+        m = java.util.regex.Pattern
+                .compile("Duration: (\\d+):(\\d+):(\\d+\\.\\d+), start: [-\\d.]+, bitrate: (\\d+) kb/s")
+                .matcher(ffOut);
+        if (m.find()) {
+            duration = m.group(1) + " 时 " + m.group(2) + " 分 " + m.group(3) + " 秒";
+            totalBitrate = m.group(4);
+        }
+        if (container != null) {
+            md.append("- **容器格式**：").append(container).append("\n");
+        }
+        if (duration != null) {
+            md.append("- **时长**：").append(duration).append("\n");
+        }
+        if (totalBitrate != null) {
+            md.append("- **总码率**：").append(totalBitrate).append(" kb/s\n");
+        }
+        md.append("\n");
+
+        String[] lines = ffOut.split("\n");
+
+        // 容器级元数据
+        java.util.List<String> containerMeta = new java.util.ArrayList<String>();
+        boolean inInput = false;
+        for (String line : lines) {
             String t = line.trim();
-            if (t.startsWith("Duration:") || t.startsWith("Stream #") || t.startsWith("Metadata:")) {
-                md.append("- `").append(t).append("`\n");
-                any = true;
+            if (t.startsWith("Input #0")) {
+                inInput = true;
+                continue;
+            }
+            if (inInput && t.startsWith("Duration:")) {
+                break;
+            }
+            if (inInput && line.startsWith("  ") && t.contains(" : ")) {
+                containerMeta.add(t);
             }
         }
-        if (!any) {
-            md.append("- （未提取到关键行，见下方完整输出）\n");
+        if (!containerMeta.isEmpty()) {
+            md.append("## 容器元数据\n\n");
+            for (String kv : containerMeta) {
+                int idx = kv.indexOf(" : ");
+                md.append("- ").append(translateKey(kv.substring(0, idx).trim()))
+                        .append("：").append(kv.substring(idx + 3).trim()).append("\n");
+            }
+            md.append("\n");
         }
 
-        md.append("\n## FFmpeg 完整输出\n\n```\n").append(ffOut).append("```\n");
+        // 逐流解析
+        int streamCount = 0;
+        for (int i = 0; i < lines.length; i++) {
+            String raw = lines[i];
+            String line = raw.trim();
+            if (!line.startsWith("Stream #")) {
+                continue;
+            }
+            streamCount++;
+            md.append("## 流 #").append(streamCount).append("\n\n");
+            if (line.contains(": Video: ")) {
+                parseVideoLine(md, line);
+            } else if (line.contains(": Audio: ")) {
+                parseAudioLine(md, line);
+            } else if (line.contains(": Subtitle: ")) {
+                md.append("- **类型**：字幕流\n");
+            } else if (line.contains(": Data: ")) {
+                md.append("- **类型**：数据流\n");
+            }
+
+            java.util.List<String> meta = new java.util.ArrayList<String>();
+            int j = i + 1;
+            while (j < lines.length) {
+                String t2 = lines[j];
+                String tt = t2.trim();
+                if (tt.isEmpty()) {
+                    j++;
+                    continue;
+                }
+                if (t2.startsWith("  ") && !tt.startsWith("Stream #")
+                        && !tt.startsWith("Input #") && !tt.startsWith("Output #")) {
+                    if (tt.contains(" : ")) {
+                        meta.add(tt);
+                    }
+                    j++;
+                } else {
+                    break;
+                }
+            }
+            if (!meta.isEmpty()) {
+                md.append("\n**元数据**：\n\n");
+                for (String kv : meta) {
+                    int idx = kv.indexOf(" : ");
+                    md.append("- ").append(translateKey(kv.substring(0, idx).trim()))
+                            .append("：").append(kv.substring(idx + 3).trim()).append("\n");
+                }
+            }
+            md.append("\n");
+        }
+        if (streamCount == 0) {
+            md.append("## 流信息\n\n- 未解析到音视频流\n\n");
+        }
+
+        md.append("## FFmpeg 原始输出\n\n```\n").append(ffOut).append("```\n");
         return md.toString();
+    }
+
+    private void parseVideoLine(StringBuilder md, String line) {
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("Video: (\\w+) \\(([^)]*)\\)").matcher(line);
+        if (m.find()) {
+            md.append("- **编码格式**：").append(codecName(m.group(1))).append("\n");
+            if (!m.group(2).isEmpty()) {
+                md.append("- **Profile**：").append(m.group(2)).append("\n");
+            }
+        } else {
+            m = java.util.regex.Pattern.compile("Video: (\\w+)").matcher(line);
+            if (m.find()) {
+                md.append("- **编码格式**：").append(codecName(m.group(1))).append("\n");
+            }
+        }
+        m = java.util.regex.Pattern.compile(",\\s*([\\w]+)\\(([^)]+)\\)").matcher(line);
+        if (m.find()) {
+            md.append("- **像素格式**：").append(m.group(1)).append("\n");
+            md.append("- **色彩空间**：").append(m.group(2)).append("\n");
+        }
+        m = java.util.regex.Pattern.compile("(\\d{2,5})x(\\d{2,5})").matcher(line);
+        if (m.find()) {
+            md.append("- **分辨率**：").append(m.group(1)).append(" × ").append(m.group(2)).append("\n");
+        }
+        m = java.util.regex.Pattern.compile("([\\d.]+) kb/s").matcher(line);
+        if (m.find()) {
+            md.append("- **码率**：").append(m.group(1)).append(" kb/s\n");
+        }
+        m = java.util.regex.Pattern.compile("([\\d.]+) fps").matcher(line);
+        if (m.find()) {
+            md.append("- **帧率**：").append(m.group(1)).append(" fps\n");
+        }
+    }
+
+    private void parseAudioLine(StringBuilder md, String line) {
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("Audio: (\\w+) \\(([^)]*)\\)").matcher(line);
+        if (m.find()) {
+            md.append("- **编码格式**：").append(codecName(m.group(1))).append("\n");
+            if (!m.group(2).isEmpty()) {
+                md.append("- **Profile**：").append(m.group(2)).append("\n");
+            }
+        } else {
+            m = java.util.regex.Pattern.compile("Audio: (\\w+)").matcher(line);
+            if (m.find()) {
+                md.append("- **编码格式**：").append(codecName(m.group(1))).append("\n");
+            }
+        }
+        m = java.util.regex.Pattern.compile("(\\d+) Hz").matcher(line);
+        if (m.find()) {
+            md.append("- **采样率**：").append(m.group(1)).append(" Hz\n");
+        }
+        m = java.util.regex.Pattern.compile("(\\d+) Hz, ([\\w.]+), ([\\w]+), ([\\d.]+) kb/s").matcher(line);
+        if (m.find()) {
+            md.append("- **声道**：").append(channelName(m.group(2))).append("\n");
+            md.append("- **采样格式**：").append(m.group(3)).append("\n");
+            md.append("- **码率**：").append(m.group(4)).append(" kb/s\n");
+        }
+    }
+
+    private String codecName(String c) {
+        String l = c.toLowerCase(Locale.US);
+        if (l.equals("h264")) return "H.264 / AVC";
+        if (l.equals("hevc")) return "HEVC / H.265";
+        if (l.equals("av1")) return "AV1";
+        if (l.equals("vp8")) return "VP8";
+        if (l.equals("vp9")) return "VP9";
+        if (l.equals("mpeg4")) return "MPEG-4";
+        if (l.equals("mpeg2video")) return "MPEG-2";
+        if (l.equals("mjpeg")) return "MJPEG";
+        if (l.equals("png")) return "PNG";
+        if (l.equals("gif")) return "GIF";
+        if (l.equals("aac")) return "AAC";
+        if (l.equals("mp3")) return "MP3";
+        if (l.equals("flac")) return "FLAC";
+        if (l.equals("opus")) return "Opus";
+        if (l.equals("vorbis")) return "Vorbis";
+        if (l.startsWith("pcm_")) return "PCM（" + l.substring(4).toUpperCase(Locale.US) + "）";
+        return c;
+    }
+
+    private String channelName(String ch) {
+        String l = ch.toLowerCase(Locale.US);
+        if (l.equals("stereo")) return "立体声（2 声道）";
+        if (l.equals("mono")) return "单声道";
+        if (l.contains("5.1")) return "5.1 环绕声";
+        if (l.contains("7.1")) return "7.1 环绕声";
+        return ch;
+    }
+
+    private String translateKey(String k) {
+        String l = k.toLowerCase(Locale.US);
+        if (l.equals("handler_name")) return "流处理器";
+        if (l.equals("description")) return "描述";
+        if (l.equals("major_brand")) return "容器主品牌";
+        if (l.equals("minor_version")) return "容器次版本";
+        if (l.equals("compatible_brands")) return "兼容品牌";
+        if (l.equals("encoder")) return "编码器";
+        if (l.equals("language")) return "语言";
+        if (l.equals("title")) return "标题";
+        if (l.equals("creation_time")) return "创建时间";
+        if (l.equals("vendor_id")) return "厂商标识";
+        return k;
     }
 
     private void doSingle(String preset) {
@@ -825,6 +1089,7 @@ public class MainActivity extends Activity {
         }
         setStatus("批量" + presetName(preset) + "：" + videos.size() + " 个文件…");
         running = true;
+        startLogFile("批量" + presetName(preset));
         new Thread(new Runnable() {
             @Override
             public void run() {
@@ -862,10 +1127,12 @@ public class MainActivity extends Activity {
                 } finally {
                     final int okn = ok;
                     running = false;
+                    closeLogFile();
                     ui.post(new Runnable() {
                         @Override
                         public void run() {
                             setStatus("批量完成：成功 " + okn + "/" + videos.size() + "，输出在 Download/ffmpeg-gui/");
+                            showBatchDialog(videos.size(), okn);
                         }
                     });
                 }
@@ -916,16 +1183,21 @@ public class MainActivity extends Activity {
         }
         appendLog("[执行] " + cmdStr);
         running = true;
+        startLogFile("自定义");
         new Thread(new Runnable() {
             @Override
             public void run() {
                 int code = syncRun(Arrays.asList("/system/bin/sh", "-c", cmdStr));
                 running = false;
+                closeLogFile();
                 final int c = code;
                 ui.post(new Runnable() {
                     @Override
                     public void run() {
                         setStatus(c == 0 ? "完成（退出码 0）" : "结束（退出码 " + c + "，见日志）");
+                        if (c == 0) {
+                            showOutputDialog(new File(OUT_DIR));
+                        }
                     }
                 });
             }
@@ -948,6 +1220,7 @@ public class MainActivity extends Activity {
 
     private void executeAsync(final List<String> cmd, final File out, final String title) {
         running = true;
+        startLogFile(title);
         setStatus(title + "：执行中…");
         new Thread(new Runnable() {
             @Override
@@ -961,6 +1234,7 @@ public class MainActivity extends Activity {
                 } else {
                     ok = c == 0 && out.exists() && out.length() > 0;
                 }
+                closeLogFile();
                 ui.post(new Runnable() {
                     @Override
                     public void run() {
@@ -969,7 +1243,7 @@ public class MainActivity extends Activity {
                                 setStatus("完成：" + title + "（信息已输出到日志）");
                             } else {
                                 setStatus("完成：" + out.getAbsolutePath() + "  (" + human(out.length()) + ")");
-                                toast("完成，已保存到 Download/ffmpeg-gui/");
+                                showOutputDialog(out);
                             }
                         } else {
                             setStatus("失败（退出码 " + c + "），详见日志");
@@ -986,11 +1260,13 @@ public class MainActivity extends Activity {
         running = false;
         final int c = code;
         final boolean ok = c == 0 && out.exists() && out.length() > 0;
+        closeLogFile();
         ui.post(new Runnable() {
             @Override
             public void run() {
                 if (ok) {
                     setStatus("完成：" + out.getAbsolutePath() + "  (" + human(out.length()) + ")");
+                    showOutputDialog(out);
                 } else {
                     setStatus("失败（退出码 " + c + "），详见日志");
                 }
@@ -1020,9 +1296,119 @@ public class MainActivity extends Activity {
 
     /* ---------- 日志与工具 ---------- */
 
+    /* ---------- 日志文件 / 输出提示 / 打开文件夹 ---------- */
+
+    private void startLogFile(String tag) {
+        closeLogFile();
+        try {
+            File dir = new File(LOG_DIR);
+            dir.mkdirs();
+            File f = new File(dir, tag + "_" + ts() + ".log");
+            logWriter = new java.io.OutputStreamWriter(new FileOutputStream(f), "UTF-8");
+        } catch (Exception e) {
+            logWriter = null;
+        }
+    }
+
+    private void closeLogFile() {
+        if (logWriter != null) {
+            try {
+                logWriter.flush();
+                logWriter.close();
+            } catch (Exception ignored) { }
+            logWriter = null;
+        }
+    }
+
+    /** 生成文件后的提示：完整路径 + 打开文件夹/复制路径 */
+    private void showOutputDialog(final File out) {
+        if (isFinishing()) {
+            return;
+        }
+        String msg = "已输出至：\n\n" + out.getAbsolutePath()
+                + "\n\n所在文件夹：\n" + OUT_DIR + "/";
+        new AlertDialog.Builder(this)
+                .setTitle("已输出")
+                .setMessage(msg)
+                .setPositiveButton("打开文件夹", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int w) {
+                        openOutputFolder();
+                    }
+                })
+                .setNeutralButton("复制路径", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int w) {
+                        copyToClipboard(out.getAbsolutePath());
+                        toast("路径已复制");
+                    }
+                })
+                .setNegativeButton("确定", null)
+                .show();
+    }
+
+    private void showBatchDialog(int total, int ok) {
+        if (isFinishing()) {
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("批量处理完成")
+                .setMessage("成功 " + ok + " / " + total + " 个\n\n输出至：\n" + OUT_DIR + "/")
+                .setPositiveButton("打开文件夹", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int w) {
+                        openOutputFolder();
+                    }
+                })
+                .setNegativeButton("确定", null)
+                .show();
+    }
+
+    /** 打开输出文件夹（三级回退） */
+    private void openOutputFolder() {
+        File dir = new File(OUT_DIR);
+        if (!dir.exists()) {
+            dir.mkdirs();
+        }
+        try {
+            Uri uri = Uri.parse("content://com.android.externalstorage.documents/document/primary%3ADownload%2Fffmpeg-gui");
+            Intent i = new Intent(Intent.ACTION_VIEW);
+            i.setDataAndType(uri, "vnd.android.document/directory");
+            startActivity(i);
+            return;
+        } catch (RuntimeException e) {
+            appendLog("打开文件夹(1)失败: " + e.getMessage());
+        }
+        try {
+            Intent i = new Intent(Intent.ACTION_VIEW);
+            i.setDataAndType(Uri.fromFile(dir), "resource/folder");
+            startActivity(i);
+            return;
+        } catch (RuntimeException e) {
+            appendLog("打开文件夹(2)失败: " + e.getMessage());
+        }
+        copyToClipboard(OUT_DIR);
+        toast("已复制输出目录：" + OUT_DIR);
+    }
+
+    private void copyToClipboard(String text) {
+        try {
+            android.content.ClipboardManager cm =
+                    (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (cm != null) {
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("path", text));
+            }
+        } catch (Exception ignored) { }
+    }
+
     private void appendLog(String line) {
         synchronized (logBuf) {
             logBuf.append(line).append('\n');
+            if (logWriter != null) {
+                try {
+                    logWriter.write(line + "\n");
+                } catch (Exception ignored) { }
+            }
             if (logBuf.length() > 30000) {
                 logBuf.delete(0, logBuf.length() - 30000);
             }

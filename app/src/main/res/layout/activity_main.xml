@@ -278,8 +278,11 @@
         android:hint="完整命令（可写任意 ffmpeg 命令，如：ffmpeg -i 输入.mp4 -c copy 输出.mp4）"
         android:textColor="@color/text_main"
         android:textColorHint="@color/hint"
-        android:inputType="textMultiLine"
-        android:maxLines="3"
+        android:inputType="textMultiLine|textNoSuggestions"
+        android:gravity="top|start"
+        android:minLines="3"
+        android:maxLines="6"
+        android:padding="10dp"
         android:textSize="12sp" />
 
     <LinearLayout
@@ -352,15 +355,36 @@
             android:textSize="10sp" />
     </ScrollView>
 
-    <TextView
-        android:id="@+id/tvLink"
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="ffmpeg指令集大全"
-        android:textColor="@color/section_blue"
-        android:textSize="13sp"
-        android:gravity="center"
-        android:paddingTop="6dp"
-        android:paddingBottom="2dp" />
+        android:orientation="horizontal"
+        android:paddingTop="4dp">
+
+        <Button
+            android:id="@+id/btnOpenFolder"
+            android:layout_width="0dp"
+            android:layout_height="40dp"
+            android:layout_weight="1"
+            android:background="@drawable/bg_btn"
+            android:backgroundTint="#4DD0E1"
+            android:text="打开输出文件夹"
+            android:textColor="#000000"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btnHelp"
+            android:layout_width="0dp"
+            android:layout_height="40dp"
+            android:layout_weight="1"
+            android:layout_marginStart="6dp"
+            android:background="@drawable/bg_btn"
+            android:backgroundTint="#64B5F6"
+            android:text="ffmpeg指令集大全"
+            android:textColor="#000000"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+    </LinearLayout>
 
 </LinearLayout>
