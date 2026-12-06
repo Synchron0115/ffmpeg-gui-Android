@@ -3,14 +3,6 @@
 [![Release](https://img.shields.io/github/v/release/TXH0731/ffmpeg-gui-Android?label=release)](https://github.com/TXH0731/ffmpeg-gui-Android/releases)
 [![Platform](https://img.shields.io/badge/platform-Android%208.0%2B%20(arm64)-green)](#注意)
 
-手机本地 FFmpeg 图形工具。内置 **FFmpeg 9.1 静态版**（aarch64 musl，单文件、无动态依赖），
-App 自身无需 root，转码由内置二进制在应用私有目录执行。
-
-- 输出目录：`/storage/emulated/0/Download/ffmpeg-gui/`
-- 属性信息：`/storage/emulated/0/Download/ffmpeg-gui/属性信息/`
-- 执行日志：`/storage/emulated/0/Download/ffmpeg-gui/Log/`
-- 调试包（帮助与反馈 → 打包）：`/storage/emulated/0/Download/ffmpeg-gui/反馈/`
-
 ## 做数码小白也能用的小工具
 
 这个项目就是为了让**不打命令、不看参数**的人也能用上 FFmpeg：装上 App 点几下就能转码、压缩、提取音频，
@@ -40,6 +32,16 @@ App 自身无需 root，转码由内置二进制在应用私有目录执行。
 - **出错要反馈**：「帮助与反馈」→ 采集调试信息 → 复现一次问题 → 结束采集 → 打包调试信息与问题，
   把生成的 zip 分享出来就行（文件名和路径已自动译成英文，方便排查）。
 - 免费、无广告、离线可用（只有分享和下载更新需要联网）。
+
+## 项目简介
+
+手机本地 FFmpeg 图形工具。内置 **FFmpeg 9.1 静态版**（aarch64 musl，单文件、无动态依赖），
+App 自身无需 root，转码由内置二进制在应用私有目录执行。
+
+- 输出目录：`/storage/emulated/0/Download/ffmpeg-gui/`
+- 属性信息：`/storage/emulated/0/Download/ffmpeg-gui/属性信息/`
+- 执行日志：`/storage/emulated/0/Download/ffmpeg-gui/Log/`
+- 调试包（帮助与反馈 → 打包）：`/storage/emulated/0/Download/ffmpeg-gui/反馈/`
 
 ## 下载
 
