@@ -251,6 +251,44 @@ public class MainActivity extends Activity {
             writeBiliTestLog(logPath, b.toString(), true);
             String rid = execSu("id");
             b.append("root exec(id) → ").append(rid == null ? "null" : rid.trim().replace("\n", " | ")).append('\n');
+            // 测试辅助：fake999 在双开空间造一条假缓存（验证「双开」角标），clean999 清掉并恢复自动模式
+            if (opt.contains("fake999") || opt.contains("clean999")) {
+                b.append("\n[测试]\n");
+                if (opt.contains("clean999")) {
+                    String c1 = privExec("rm -rf '/storage/emulated/999/Android/data/tv.danmaku.bili/download/999000001'; echo CLEAN_OK");
+                    b.append("clean999 → ").append(c1 == null ? "null" : c1.trim()).append('\n');
+                    if (prefs != null) {
+                        prefs.edit().putInt("bili_mode", BILI_MODE_AUTO).apply();
+                    }
+                    b.append("已恢复自动模式\n");
+                }
+                if (opt.contains("fake999")) {
+                    String realV = privExec("find /storage/emulated/0/Android/data/tv.danmaku.bili/download -name video.m4s 2>/dev/null | head -1");
+                    String realA = privExec("find /storage/emulated/0/Android/data/tv.danmaku.bili/download -name audio.m4s 2>/dev/null | head -1");
+                    String v = realV == null ? "" : realV.trim();
+                    String a = realA == null ? "" : realA.trim();
+                    if (v.length() > 0 && a.length() > 0) {
+                        String dir = v.substring(0, v.lastIndexOf('/'));
+                        String entryDir = dir.substring(0, dir.lastIndexOf('/'));
+                        String cmd = "set -e; R='/storage/emulated/999/Android/data/tv.danmaku.bili/download/999000001/c_test'; "
+                                + "mkdir -p \"$R/80\"; cp '" + shq(entryDir) + "/entry.json' \"$R/entry.json\"; "
+                                + "cp '" + shq(entryDir) + "/cover.jpg' \"$R/cover.jpg\" 2>/dev/null || true; "
+                                + "head -c 2097152 '" + shq(v) + "' > \"$R/80/video.m4s\"; "
+                                + "head -c 65536 '" + shq(a) + "' > \"$R/80/audio.m4s\"; echo FAKE_OK";
+                        String fr = privExec(cmd);
+                        b.append("fake999 → ").append(fr == null ? "null" : fr.trim()).append('\n');
+                        ui.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                showBiliCache();
+                            }
+                        });
+                    } else {
+                        b.append("fake999：没找到真实 m4s 样本，跳过\n");
+                    }
+                }
+                writeBiliTestLog(logPath, b.toString(), true);
+            }
             writeBiliTestLog(logPath, b.toString(), true);
             if (opt.contains("log") && rootOk) {
                 b.append("\n[Shizuku 现场]\n");
@@ -2365,8 +2403,8 @@ public class MainActivity extends Activity {
                         b.append(" / 传统 始终可用");
                         subtitle[0].setText(b.toString());
                         // 「自动」后面跟当前实际通道
-                        updatePanelButtonLabel(root, "自动", "自动（当前："
-                                + BILI_MODE_NAMES[resolved] + "）");
+                        updatePanelButtonLabel(root, "自动", (cur == BILI_MODE_AUTO ? "✓ " : "")
+                                + "自动（当前：" + BILI_MODE_NAMES[resolved] + "）");
                     }
                 });
             }
@@ -2949,6 +2987,7 @@ public class MainActivity extends Activity {
                         + "（不复制原缓存）");
                 String res = privExec(c.toString());
                 final long cost = System.currentTimeMillis() - t0;
+                appendDirectMergeLog(c.toString(), res, out, cost);
                 boolean ok = out.isFile() && out.length() > 0;
                 if (res != null) {
                     String tail = res.trim();
@@ -2971,6 +3010,24 @@ public class MainActivity extends Activity {
                 });
             }
         }).start();
+    }
+
+    /** 直读合成的持久日志（App 控制台看不到时用来排查） */
+    private void appendDirectMergeLog(String cmd, String res, File out, long costMs) {
+        try {
+            new File(LOG_DIR).mkdirs();
+            java.io.File f = new java.io.File(LOG_DIR, "bili-direct-merge.log");
+            java.io.FileOutputStream fos = new java.io.FileOutputStream(f, true);
+            StringBuilder b = new StringBuilder();
+            b.append("=== ").append(ts()).append(" cost=").append(costMs).append("ms ===\n");
+            b.append("CMD: ").append(cmd).append('\n');
+            b.append("RES: ").append(res == null ? "null" : res.trim()).append('\n');
+            b.append("OUT: ").append(out.getAbsolutePath()).append(" exists=").append(out.isFile())
+                    .append(" size=").append(out.length()).append("\n\n");
+            fos.write(b.toString().getBytes("UTF-8"));
+            fos.close();
+        } catch (Throwable ignored) {
+        }
     }
 
     private void showBiliMergeDone(final BiliItem it, final String outPath,
@@ -4823,18 +4880,18 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** 递归找按钮、按前缀改文字：「自动」后面显示当前通道用 */
-    private boolean updatePanelButtonLabel(android.view.ViewGroup parent, String startsWith, String newText) {
+    /** 递归找按钮、按包含关系改文字：「自动」后面显示当前通道用（按钮可能带 ✓ 前缀） */
+    private boolean updatePanelButtonLabel(android.view.ViewGroup parent, String contains, String newText) {
         for (int i = 0; i < parent.getChildCount(); i++) {
             android.view.View v = parent.getChildAt(i);
             if (v instanceof android.widget.Button) {
                 String t = ((android.widget.Button) v).getText().toString();
-                if (t.startsWith(startsWith)) {
+                if (t.contains(contains)) {
                     ((android.widget.Button) v).setText(newText);
                     return true;
                 }
             } else if (v instanceof android.view.ViewGroup) {
-                if (updatePanelButtonLabel((android.view.ViewGroup) v, startsWith, newText)) {
+                if (updatePanelButtonLabel((android.view.ViewGroup) v, contains, newText)) {
                     return true;
                 }
             }
