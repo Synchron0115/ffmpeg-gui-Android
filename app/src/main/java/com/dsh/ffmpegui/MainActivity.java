@@ -335,6 +335,7 @@ public class MainActivity extends Activity {
                     }
                     bin.setExecutable(true, false);
                     ffmpegBin = bin;
+                    new File(OUT_DIR).mkdirs();   // 确保交付目录存在
                     ready = true;
                     ui.post(new Runnable() {
                         @Override
@@ -560,17 +561,105 @@ public class MainActivity extends Activity {
     }
 
     private void doInfo() {
-        if (!ready || running) {
-            checkReady();
+        if (!checkReady()) {
             return;
         }
         if (selectedPath == null) {
             toast("请先选择文件");
             return;
         }
-        List<String> cmd = newCmd();
-        cmd.addAll(Arrays.asList("-i", selectedPath));
-        executeAsync(cmd, null, "属性信息");
+        final File in = new File(selectedPath);
+        running = true;
+        setStatus("属性信息：正在读取 " + in.getName() + " …");
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final StringBuilder out = new StringBuilder();
+                try {
+                    List<String> cmd = newCmd();
+                    cmd.addAll(Arrays.asList("-i", selectedPath));
+                    ProcessBuilder pb = new ProcessBuilder(cmd);
+                    pb.redirectErrorStream(true);
+                    Process p = pb.start();
+                    BufferedReader r = new BufferedReader(
+                            new InputStreamReader(p.getInputStream(), "UTF-8"));
+                    String line;
+                    while ((line = r.readLine()) != null) {
+                        out.append(line).append('\n');
+                        appendLog(line);
+                    }
+                    p.waitFor();
+                } catch (Exception e) {
+                    out.append("执行异常: ").append(e).append('\n');
+                }
+                String md = buildInfoMd(in, out.toString());
+                File dir = new File(OUT_DIR);
+                dir.mkdirs();
+                String base = in.getName();
+                int dot = base.lastIndexOf('.');
+                if (dot > 0) {
+                    base = base.substring(0, dot);
+                }
+                final File mdFile = new File(dir, "属性_" + base + "_" + ts() + ".md");
+                try {
+                    FileOutputStream fos = new FileOutputStream(mdFile);
+                    fos.write(md.getBytes("UTF-8"));
+                    fos.close();
+                } catch (Exception e) {
+                    appendLog("写 md 失败: " + e);
+                }
+                running = false;
+                final String mdPath = mdFile.getAbsolutePath();
+                ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (mdFile.exists()) {
+                            setStatus("属性信息已生成：" + mdPath);
+                            Intent i = new Intent(MainActivity.this, MdActivity.class);
+                            i.putExtra("md_file", mdPath);
+                            i.putExtra("title", in.getName() + " · 属性");
+                            i.putExtra("dark", isNight());
+                            startActivity(i);
+                        } else {
+                            setStatus("属性信息生成失败，见日志");
+                        }
+                    }
+                });
+            }
+        }).start();
+    }
+
+    /** 是否处于系统深色模式 */
+    private boolean isNight() {
+        int mode = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+        return mode == Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    /** 由 ffmpeg 输出构造 Markdown 属性报告 */
+    private String buildInfoMd(File in, String ffOut) {
+        StringBuilder md = new StringBuilder();
+        md.append("# 媒体属性信息\n\n");
+        md.append("- **文件**：").append(in.getAbsolutePath()).append("\n");
+        md.append("- **文件名**：").append(in.getName()).append("\n");
+        md.append("- **大小**：").append(human(in.length()))
+                .append("（").append(in.length()).append(" 字节）\n");
+        md.append("- **生成时间**：").append(ts()).append("\n\n");
+
+        md.append("## 关键信息\n\n");
+        boolean any = false;
+        for (String line : ffOut.split("\n")) {
+            String t = line.trim();
+            if (t.startsWith("Duration:") || t.startsWith("Stream #") || t.startsWith("Metadata:")) {
+                md.append("- `").append(t).append("`\n");
+                any = true;
+            }
+        }
+        if (!any) {
+            md.append("- （未提取到关键行，见下方完整输出）\n");
+        }
+
+        md.append("\n## FFmpeg 完整输出\n\n```\n").append(ffOut).append("```\n");
+        return md.toString();
     }
 
     private void doSingle(String preset) {

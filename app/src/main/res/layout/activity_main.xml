@@ -3,7 +3,7 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
-    android:background="#101010"
+    android:background="@color/bg_main"
     android:padding="10dp">
 
     <TextView
@@ -12,14 +12,14 @@
         android:text="FFmpeg GUI"
         android:textSize="20sp"
         android:textStyle="bold"
-        android:textColor="#FFFFFF" />
+        android:textColor="@color/text_main" />
 
     <TextView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:text="FFmpeg 9.1 静态 · 输出 /sdcard/Download/ffmpeg-gui/"
         android:textSize="10sp"
-        android:textColor="#9E9E9E"
+        android:textColor="@color/text_secondary"
         android:paddingBottom="6dp" />
 
     <!-- 输入区 -->
@@ -60,7 +60,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:text="（未选择文件）"
-        android:textColor="#9E9E9E"
+        android:textColor="@color/text_secondary"
         android:textSize="10sp"
         android:ellipsize="middle"
         android:singleLine="true"
@@ -70,7 +70,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:text="单文件工具"
-        android:textColor="#64B5F6"
+        android:textColor="@color/section_blue"
         android:textSize="12sp"
         android:textStyle="bold"
         android:paddingBottom="3dp" />
@@ -163,7 +163,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:text="多文件 / 合成"
-        android:textColor="#81C784"
+        android:textColor="@color/section_green"
         android:textSize="12sp"
         android:textStyle="bold"
         android:paddingBottom="3dp" />
@@ -214,7 +214,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:text="批量处理（需先选文件夹）"
-        android:textColor="#FFB74D"
+        android:textColor="@color/section_orange"
         android:textSize="12sp"
         android:textStyle="bold"
         android:paddingBottom="3dp" />
@@ -253,7 +253,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:text="自定义"
-        android:textColor="#CE93D8"
+        android:textColor="@color/section_purple"
         android:textSize="12sp"
         android:textStyle="bold"
         android:paddingBottom="3dp" />
@@ -264,8 +264,8 @@
         android:layout_height="wrap_content"
         android:background="@drawable/bg_edit"
         android:hint="额外参数（可选，如 -ss 00:00:10 -t 30）"
-        android:textColor="#FFFFFF"
-        android:textColorHint="#808080"
+        android:textColor="@color/text_main"
+        android:textColorHint="@color/hint"
         android:inputType="text"
         android:singleLine="true"
         android:textSize="12sp" />
@@ -276,8 +276,8 @@
         android:layout_height="wrap_content"
         android:background="@drawable/bg_edit"
         android:hint="完整命令（可写任意 ffmpeg 命令，如：ffmpeg -i 输入.mp4 -c copy 输出.mp4）"
-        android:textColor="#FFFFFF"
-        android:textColorHint="#808080"
+        android:textColor="@color/text_main"
+        android:textColorHint="@color/hint"
         android:inputType="textMultiLine"
         android:maxLines="3"
         android:textSize="12sp" />
@@ -331,7 +331,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:text="状态：正在准备…"
-        android:textColor="#FFD54F"
+        android:textColor="@color/status"
         android:textSize="11sp"
         android:paddingBottom="3dp" />
 
@@ -340,7 +340,7 @@
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
-        android:background="#000000"
+        android:background="@color/log_bg"
         android:padding="4dp">
 
         <TextView
@@ -348,7 +348,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:fontFamily="monospace"
-            android:textColor="#FFFFFF"
+            android:textColor="@color/log_text"
             android:textSize="10sp" />
     </ScrollView>
 
@@ -357,7 +357,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:text="ffmpeg指令集大全"
-        android:textColor="#64B5F6"
+        android:textColor="@color/section_blue"
         android:textSize="13sp"
         android:gravity="center"
         android:paddingTop="6dp"

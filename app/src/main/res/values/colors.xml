@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 浅色模式 -->
+    <color name="bg_main">#FAFAFA</color>
+    <color name="text_main">#212121</color>
+    <color name="text_secondary">#757575</color>
+    <color name="log_bg">#FFFFFF</color>
+    <color name="log_text">#1A1A1A</color>
+    <color name="edit_bg">#FFFFFF</color>
+    <color name="edit_stroke">#BDBDBD</color>
+    <color name="hint">#9E9E9E</color>
+    <color name="status">#B8860B</color>
+    <color name="section_blue">#1565C0</color>
+    <color name="section_green">#2E7D32</color>
+    <color name="section_orange">#E65100</color>
+    <color name="section_purple">#6A1B9A</color>
+    <color name="link">#1565C0</color>
+</resources>
