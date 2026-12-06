@@ -192,6 +192,261 @@ public class MainActivity extends Activity {
         appendLog(m);
     }
 
+    /** B站自检是否在跑（onResume 也会检查 flag，避免只认启动那一刻） */
+    private static boolean biliAutoTestRunning = false;
+
+    /** B站缓存自动自检：/sdcard/Download/ffmpeg-gui/bili-selftest.flag 存在就跑一遍，结果写 Log/bili-selftest.log */
+    private void biliAutoTestIfFlagged() {
+        if (biliAutoTestRunning) {
+            return;
+        }
+        final File flag = new File(OUT_DIR + "/bili-selftest.flag");
+        if (!flag.isFile()) {
+            return;
+        }
+        final String opt = readTextFile(flag, 1024);
+        flag.delete();
+        biliAutoTestRunning = true;
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    runBiliAutoTest(opt == null ? "" : opt.trim());
+                } finally {
+                    biliAutoTestRunning = false;
+                }
+            }
+        }).start();
+    }
+
+    private void runBiliAutoTest(String opt) {
+        StringBuilder b = new StringBuilder();
+        b.append("=== B站缓存自检 ").append(ts()).append(" pid=").append(android.os.Process.myPid())
+                .append(" opt=").append(opt).append(" ===\n");
+        String logPath = LOG_DIR + "/bili-selftest.log";
+        try {
+            new File(LOG_DIR).mkdirs();
+            writeBiliTestLog(logPath, b.toString(), true);
+            b.append("[通道]\n");
+            b.append("Shizuku: installed=").append(shizukuInstalled())
+                    .append(" granted=").append(ShizukuShell.granted()).append('\n');
+            writeBiliTestLog(logPath, b.toString(), true);
+            b.append("Shizuku exec(id) 开始…\n");
+            writeBiliTestLog(logPath, b.toString(), true);
+            String sid = ShizukuShell.exec("id");
+            b.append("Shizuku exec(id) → ").append(sid == null ? "null" : sid.trim().replace("\n", " | ")).append('\n');
+            b.append("Shizuku diag: ").append(ShizukuShell.diagnose().replace("\n", " | ")).append('\n');
+            writeBiliTestLog(logPath, b.toString(), true);
+            b.append("[root]\n");
+            writeBiliTestLog(logPath, b.toString(), true);
+            b.append("root: hasRoot=").append(hasRoot()).append('\n');
+            writeBiliTestLog(logPath, b.toString(), true);
+            String rid = execSu("id");
+            b.append("root exec(id) → ").append(rid == null ? "null" : rid.trim().replace("\n", " | ")).append('\n');
+            writeBiliTestLog(logPath, b.toString(), true);
+            if (opt.contains("adb")) {
+                b.append("[adb]\n");
+                try {
+                    String aid = BiliAdb.get(getApplicationContext()).exec("id");
+                    b.append("adb exec(id) → ").append(aid == null ? "null" : aid.trim().replace("\n", " | ")).append('\n');
+                } catch (Throwable t) {
+                    b.append("adb 不可用：").append(t.getClass().getSimpleName()).append('\n');
+                }
+            }
+
+            // 两个空间的目录探查（双开空间找不到条目时定位用）
+            b.append("\n[目录]\n");
+            String[] roots = {
+                    "/storage/emulated/0/Android/data/tv.danmaku.bili/download",
+                    "/storage/emulated/999/Android/data/tv.danmaku.bili/download",
+            };
+            for (String rr : roots) {
+                String ls = privExec("ls -la '" + rr + "' 2>&1 | head -14; echo CNT=$(ls '" + rr
+                        + "' 2>/dev/null | wc -l)");
+                b.append(rr).append(" → ").append(ls == null ? "null"
+                        : ls.trim().replace("\n", " | ")).append('\n');
+            }
+            String ls999 = privExec("ls -d /storage/emulated/999/Android/data/*/ 2>/dev/null | head -20");
+            b.append("999 space Android/data → ").append(ls999 == null ? "null"
+                    : ls999.trim().replace("\n", " | ")).append('\n');
+
+            writeBiliTestLog(logPath, b.toString(), true);
+            b.append("\n[扫描]\n");
+            java.util.List<BiliItem> items = scanBiliChannel(BILI_MODE_ROOT);
+            b.append("root 扫描 → ").append(items == null ? "通道失败" : items.size() + " 条").append('\n');
+            if (items == null) {
+                items = scanBiliChannel(BILI_MODE_SHIZUKU);
+                b.append("Shizuku 扫描 → ").append(items == null ? "通道失败" : items.size() + " 条").append('\n');
+            }
+            if (items == null) {
+                b.append("两种通道都失败，结束\n");
+                writeBiliTestLog(logPath, b.toString());
+                return;
+            }
+            int c0 = 0, c999 = 0, withAudio = 0;
+            for (BiliItem it : items) {
+                if (it.space == 999) {
+                    c999++;
+                } else {
+                    c0++;
+                }
+                if (it.audioPath != null) {
+                    withAudio++;
+                }
+            }
+            b.append("主空间=").append(c0).append(" 双开空间=").append(c999)
+                    .append(" 带音频=").append(withAudio).append('\n');
+            writeBiliTestLog(logPath, b.toString(), true);
+            int show = Math.min(4, items.size());
+            for (int i = 0; i < show; i++) {
+                BiliItem it = items.get(i);
+                b.append(" #").append(i).append(" space=").append(it.space)
+                        .append(" title=").append(it.title)
+                        .append(" size=").append(it.totalSize)
+                        .append(" ms=").append(it.durationMs)
+                        .append(" q=").append(it.quality).append('/').append(it.qualityDesc)
+                        .append(" audio=").append(it.audioPath != null)
+                        .append("\n    v=").append(it.videoPath)
+                        .append("\n    cover=").append(it.coverRemote).append('\n');
+            }
+
+            writeBiliTestLog(logPath, b.toString(), true);
+            // 封面通道测试（取第一张）
+            BiliItem first = items.get(0);
+            String b64 = privExec("base64 '" + shq(first.coverRemote) + "'");
+            b.append("\n[封面] base64 长度=").append(b64 == null ? "null" : String.valueOf(b64.trim().length()))
+                    .append('\n');
+            if (b64 != null && b64.trim().length() > 0) {
+                byte[] jpg = android.util.Base64.decode(b64.trim(), android.util.Base64.DEFAULT);
+                b.append("封面解码字节=").append(jpg == null ? 0 : jpg.length)
+                        .append(" 是JPG=").append(jpg != null && jpg.length > 2
+                        && (jpg[0] & 0xFF) == 0xFF && (jpg[1] & 0xFF) == 0xD8).append('\n');
+            }
+
+            // 编码探测（最多 10 条）
+            b.append("\n[编码]\n");
+            int av1 = 0;
+            for (int i = 0; i < Math.min(10, items.size()); i++) {
+                BiliItem it = items.get(i);
+                it.codec = "";
+                probeDirectCodec(it);
+                if (it.codec.contains("av1")) {
+                    av1++;
+                }
+                b.append(" #").append(i).append(" codec=").append(it.codec.length() == 0 ? "?" : it.codec)
+                        .append(" title=").append(it.title).append('\n');
+            }
+            b.append("AV1 条目=").append(av1).append(" 内置AV1解码器=").append(ffmpegHasAv1Decoder()).append('\n');
+
+            writeBiliTestLog(logPath, b.toString(), true);
+            // 索引缓存测试
+            saveBiliIndex(items);
+            java.util.List<BiliItem> again = loadBiliIndex();
+            b.append("\n[索引缓存] 保存=").append(items.size()).append(" 读回=").append(again.size())
+                    .append(" 首条=").append(again.isEmpty() ? "-" : again.get(0).title).append('\n');
+            String paths = prefs == null ? "" : prefs.getString("bili_paths", "");
+            b.append("路径缓存=").append(paths).append('\n');
+
+            writeBiliTestLog(logPath, b.toString(), true);
+            // 合成测试：优先 AV1 条目，其次第一个带音频的
+            BiliItem target = null;
+            for (BiliItem it : items) {
+                if (it.codec.contains("av1") && it.audioPath != null) {
+                    target = it;
+                    break;
+                }
+            }
+            if (target == null) {
+                for (BiliItem it : items) {
+                    if (it.audioPath != null) {
+                        target = it;
+                        break;
+                    }
+                }
+            }
+            if (target != null) {
+                b.append("\n[合成] 目标：").append(target.title).append(" codec=").append(target.codec).append('\n');
+                boolean staged = stageShellFfmpeg();
+                b.append("shell ffmpeg 准备=").append(staged).append('\n');
+                if (staged) {
+                    File out = new File(OUT_DIR, "自检合成_" + ts() + ".mp4");
+                    String cmd = "'" + SHELL_FFMPEG + "' -y -hide_banner -nostdin -loglevel warning"
+                            + " -i '" + shq(target.videoPath) + "'"
+                            + " -i '" + shq(target.audioPath) + "'"
+                            + " -map 0:v:0 -map 1:a:0? -c copy '"
+                            + shq(out.getAbsolutePath()) + "' 2>&1; echo MERGE_RC=$?";
+                    long t0 = System.currentTimeMillis();
+                    String res = privExec(cmd);
+                    long cost = System.currentTimeMillis() - t0;
+                    b.append("-c copy 结果：").append(res == null ? "null"
+                            : res.trim().replace("\n", " | ")).append('\n');
+                    b.append("输出=").append(out.getAbsolutePath())
+                            .append(" 存在=").append(out.isFile())
+                            .append(" 大小=").append(out.length())
+                            .append(" 用时ms=").append(cost).append('\n');
+                    // 转码测试（仅当有 AV1 解码器）
+                    if (ffmpegHasAv1Decoder()) {
+                        File out2 = new File(OUT_DIR, "自检转码_" + ts() + ".mp4");
+                        String cmd2 = "'" + SHELL_FFMPEG + "' -y -hide_banner -nostdin -loglevel warning"
+                                + " -i '" + shq(target.videoPath) + "'"
+                                + " -i '" + shq(target.audioPath) + "'"
+                                + " -map 0:v:0 -map 1:a:0? -c:v libx264 -crf 23 -preset veryfast"
+                                + " -c:a aac -b:a 192k -movflags +faststart -t 10 '"
+                                + shq(out2.getAbsolutePath()) + "' 2>&1; echo MERGE_RC=$?";
+                        long t1 = System.currentTimeMillis();
+                        String res2 = privExec(cmd2);
+                        b.append("转 H.264(10s) 结果：").append(res2 == null ? "null"
+                                : res2.trim().replace("\n", " | ")).append('\n');
+                        b.append("输出=").append(out2.getAbsolutePath())
+                                .append(" 存在=").append(out2.isFile())
+                                .append(" 大小=").append(out2.length())
+                                .append(" 用时ms=").append(System.currentTimeMillis() - t1).append('\n');
+                    }
+                }
+            } else {
+                b.append("\n[合成] 没有带音频的条目，跳过\n");
+            }
+
+            // Shizuku user service 拉起失败时，用 root 抓 logcat 线索
+            if (opt.contains("log")) {
+                b.append("\n[logcat]\n");
+                String lc = privExec("logcat -d -t 800 2>/dev/null | grep -iE"
+                        + " 'shizuku|user_service|BiliShell|TransactionTooLarge|FATAL EXCEPTION' | tail -25");
+                b.append(lc == null ? "null" : lc.trim().replace("\n", " | ")).append('\n');
+            }
+        } catch (Throwable t) {
+            b.append("\nEXCEPTION: ").append(t).append('\n');
+        }
+        writeBiliTestLog(logPath, b.toString());
+    }
+
+    private void writeBiliTestLog(String path, String text) {
+        writeBiliTestLog(path, text, false);
+    }
+
+    /** flush=true 时只覆盖写、不打控制台；中途落盘用 */
+    private void writeBiliTestLog(String path, String text, boolean quiet) {
+        try {
+            new File(LOG_DIR).mkdirs();
+            java.io.FileOutputStream fos = new java.io.FileOutputStream(path);
+            fos.write(text.getBytes("UTF-8"));
+            fos.close();
+        } catch (Throwable ignored) {
+        }
+        if (quiet) {
+            return;
+        }
+        final String tail = text.length() > 300 ? text.substring(text.length() - 300) : text;
+        ui.post(new Runnable() {
+            @Override
+            public void run() {
+                appendLog("[B站自检] 已写入 Log/bili-selftest.log");
+                appendLog("[B站自检] " + tail.replace("\n", " | "));
+            }
+        });
+    }
+
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         // v3.1：按用户选择应用深色/浅色/跟随系统外观（必须在 super 之前）
@@ -443,6 +698,21 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        // 回到前台时检查一次自检触发文件（bili-selftest.flag），方便装完立即跑
+        ui.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    biliAutoTestIfFlagged();
+                } catch (Throwable ignored) {
+                }
+            }
+        }, 1500);
+    }
+
+    @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
@@ -519,6 +789,7 @@ public class MainActivity extends Activity {
                                 selfTested = true;
                                 selfTest();
                             }
+                            biliAutoTestIfFlagged();
                         }
                     });
                 } catch (Exception e) {
@@ -1167,6 +1438,16 @@ public class MainActivity extends Activity {
         String audioPath = null;
         String quality = "";
         String qualityDesc = "";
+        /** 来源空间：0 = 主空间，999 = 双开空间 */
+        int space = 0;
+        /** 原始缓存目录（只导入了 entry.json/cover.jpg，合成时按需从这儿取 m4s） */
+        String remoteDir = "";
+        /** 该条目是否有大文件（m4s）放在 remoteDir 里待取 */
+        boolean mediaRemote = false;
+        /** 直读模式：videoPath/audioPath 是 B站 原始缓存里的路径，由特权通道读取（不落本地） */
+        boolean direct = false;
+        /** 直读模式下封面在原始缓存里的路径 */
+        String coverRemote = "";
         long totalSize = 0;
         /** entry.json 里的 total_time_milli（毫秒），0 表示未知 */
         long durationMs = 0;
@@ -1178,15 +1459,28 @@ public class MainActivity extends Activity {
     /** 缓存目录候选：优先原始位置（个别系统/旧版本可读），其余是用户手动复制后的位置 */
     private String[] biliRootCandidates() {
         return new String[]{
+                // 导入后的位置（分空间存放，便于标记双开）
+                OUT_DIR + "/bili-cache/0",
+                OUT_DIR + "/bili-cache/999",
+                "/sdcard/Download/ffmpeg-gui/bili-cache/0",
+                "/sdcard/Download/ffmpeg-gui/bili-cache/999",
+                // 原始位置（个别系统/旧版本或已授权通道可读）
                 "/storage/emulated/0/Android/data/tv.danmaku.bili/download",
+                "/storage/emulated/999/Android/data/tv.danmaku.bili/download",
                 "/sdcard/Android/data/tv.danmaku.bili/download",
+                // 旧的平铺导入目录（保持兼容）
                 OUT_DIR + "/bili-cache",
-                "/sdcard/Download/ffmpeg-gui/bili-cache",
                 "/sdcard/Download/BiliCache",
                 OUT_DIR + "/B站缓存",
                 "/sdcard/Download/bili"
         };
     }
+
+    /** 原始缓存目录（主空间 + 双开空间），导入时逐个处理 */
+    private static final String[][] BILI_SRC_ALL = {
+            {"0", "/storage/emulated/0/Android/data/tv.danmaku.bili/download"},
+            {"999", "/storage/emulated/999/Android/data/tv.danmaku.bili/download"},
+    };
 
     /** 扫描所有候选目录，返回第一个有内容的缓存根；没有则 null */
     private File findBiliRoot() {
@@ -1238,6 +1532,9 @@ public class MainActivity extends Activity {
             org.json.JSONObject o = new org.json.JSONObject(json);
             BiliItem it = new BiliItem();
             it.dirPath = dir.getAbsolutePath();
+            String dp = it.dirPath.replace('\\', '/');
+            it.space = (dp.contains("/emulated/999/") || dp.contains("/bili-cache/999")
+                    || dp.contains("/bili-cache/999/")) ? 999 : 0;
             it.title = trimTo(o.optString("title"), "");
             // PGC 的 title 是分集名，season_title 才是剧名，这里拼成「剧名 · 分集」
             String season = trimTo(o.optString("season_title"), "");
@@ -1259,7 +1556,8 @@ public class MainActivity extends Activity {
             }
             it.coverPath = cover.isFile() ? cover.getAbsolutePath() : null;
 
-            // 找出含 video.m4s 的清晰度子目录（可能有多个，取最大的那个）
+            // 条目来自「只导入小文件」时，本地没有 m4s：仍然返回，合成时再取
+            boolean hasLocalMedia = false;
             java.util.List<File> qDirs = new java.util.ArrayList<File>();
             File[] kids = dir.listFiles();
             if (kids != null) {
@@ -1284,20 +1582,28 @@ public class MainActivity extends Activity {
                 }
             }
             if (best == null) {
-                return null;
+                // 本地只有 entry.json/cover.jpg：记录原始目录，等合成时按需拉取
+                it.remoteDir = remoteDirOf(it.dirPath);
+                it.mediaRemote = it.remoteDir.length() > 0;
+                it.quality = trimTo(o.optString("type_tag"), "");
+                it.totalSize = o.optLong("total_bytes", 0);
+                hasLocalMedia = false;
+            } else {
+                it.videoPath = new File(best, "video.m4s").getAbsolutePath();
+                File audio = new File(best, "audio.m4s");
+                it.audioPath = audio.isFile() ? audio.getAbsolutePath() : null;
+                it.quality = best.equals(dir) ? "" : best.getName();
             }
-            it.videoPath = new File(best, "video.m4s").getAbsolutePath();
-            File audio = new File(best, "audio.m4s");
-            it.audioPath = audio.isFile() ? audio.getAbsolutePath() : null;
-            it.quality = best.equals(dir) ? "" : best.getName();
             it.qualityDesc = trimTo(o.optString("quality_pithy_description"), "");
             it.durationMs = o.optLong("total_time_milli", 0);
             if (it.durationMs <= 0) {
                 it.durationMs = o.optLong("total_time", 0) * 1000L;
             }
-            long total = new File(it.videoPath).length()
-                    + (it.audioPath != null ? new File(it.audioPath).length() : 0);
-            it.totalSize = total;
+            if (hasLocalMedia || it.videoPath != null) {
+                long total = new File(it.videoPath).length()
+                        + (it.audioPath != null ? new File(it.audioPath).length() : 0);
+                it.totalSize = total;
+            }
             return it;
         } catch (Exception e) {
             logDebug("解析缓存条目失败：" + entryJson + " → " + e);
@@ -1362,6 +1668,10 @@ public class MainActivity extends Activity {
         if (it == null || it.videoPath == null || it.codec.length() > 0) {
             return;
         }
+        if (it.direct) {
+            probeDirectCodec(it);
+            return;
+        }
         String out = runCapture(Arrays.asList(ffmpegBin.getAbsolutePath(), "-hide_banner", "-i", it.videoPath));
         java.util.regex.Matcher mc = java.util.regex.Pattern
                 .compile("Video:\\s*([a-zA-Z0-9_]+)").matcher(out);
@@ -1375,14 +1685,32 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** 内置 ffmpeg 能否把该编码解出来转 H.264（编译时未启用 AV1 解码器） */
+    /** 内置 ffmpeg 是否带 AV1 解码器（libdav1d）：v3.3 起内置二进制已加入 AV1 解码 */
+    private Boolean ffgHasAv1 = null;
+
+    private boolean ffmpegHasAv1Decoder() {
+        if (ffgHasAv1 != null) {
+            return ffgHasAv1;
+        }
+        boolean has = false;
+        try {
+            String out = runCapture(Arrays.asList(ffmpegBin.getAbsolutePath(), "-hide_banner", "-decoders"));
+            has = out != null && (out.contains("libdav1d") || out.contains(" av1 "));
+        } catch (Throwable t) {
+            logDebug("探测 AV1 解码器失败：" + t);
+        }
+        ffgHasAv1 = has;
+        return has;
+    }
+
+    /** 内置 ffmpeg 能否把该编码解出来转 H.264（AV1 需要 libdav1d 解码器） */
     private boolean canTranscodeBili(String codec) {
         if (codec == null || codec.length() == 0) {
             return true;
         }
         String c = codec.toLowerCase(java.util.Locale.US);
         if (c.contains("av1")) {
-            return false;
+            return ffmpegHasAv1Decoder();
         }
         return c.contains("h264") || c.contains("hevc") || c.contains("vp8")
                 || c.contains("vp9") || c.contains("mpeg4") || c.contains("mpeg2video");
@@ -1402,7 +1730,7 @@ public class MainActivity extends Activity {
             "用 Shizuku 以 shell 身份读缓存（无需 root）",
             "用 su 直接读原始缓存（首次会弹 root 授权）",
             "给出一条 adb 命令，电脑上执行一次即可",
-            "手动复制到 Download/ffmpeg-gui/bili-cache"
+            "直接选视频/音频文件合成（3.2 方式）"
     };
     /** Shizuku 授权请求码 */
     private static final int REQ_SHIZUKU = 402;
@@ -1545,11 +1873,133 @@ public class MainActivity extends Activity {
         }).start();
     }
 
+    /** 本地导入目录 → 原始缓存目录（只导入了 entry.json/cover.jpg，m4s 还在原始位置） */
+    private String remoteDirOf(String localDir) {
+        if (localDir == null) {
+            return "";
+        }
+        String p = localDir.replace('\\', '/');
+        for (String[] src : BILI_SRC_ALL) {
+            String marker = "/bili-cache/" + src[0] + "/";
+            int i = p.indexOf(marker);
+            if (i >= 0) {
+                return src[1] + "/" + p.substring(i + marker.length());
+            }
+        }
+        return "";
+    }
+
+    /**
+     * 生成导入命令：只复制 entry.json 与 cover.jpg（很小，几十 MB 量级），
+     * m4s 等大文件等用户选定条目、真正合成时再按需拉取，避免把几 GB 缓存全拷一遍。
+     */
+    private String biliCopyCommand(boolean withDone) {
+        StringBuilder sb = new StringBuilder();
+        for (String[] src : BILI_SRC_ALL) {
+            String space = src[0];
+            String from = src[1];
+            String dest = BILI_IMPORT + "/" + space;
+            sb.append("if [ -d '").append(from).append("' ]; then ");
+            sb.append("mkdir -p '").append(dest).append("'; ");
+            sb.append("find '").append(from).append("' -name entry.json 2>/dev/null | while read e; do ")
+                    .append("d=$(dirname \"$e\"); rel=${d#").append(from).append("/}; ")
+                    .append("mkdir -p \"").append(dest).append("/$rel\"; ")
+                    .append("cp \"$e\" \"").append(dest).append("/$rel/\" 2>/dev/null; ")
+                    .append("if [ -f \"$d/cover.jpg\" ]; then cp \"$d/cover.jpg\" \"").append(dest)
+                    .append("/$rel/\" 2>/dev/null; fi; ")
+                    .append("done; echo \"OK:").append(space).append("\"; ")
+                    .append("else echo \"SKIP:").append(space).append("\"; fi; ");
+        }
+        if (withDone) {
+            sb.append("echo DONE");
+        }
+        return sb.toString();
+    }
+
+    /** 把某个条目真正需要的 m4s 从原始缓存拉取到本地（合成前调用） */
+    private boolean ensureLocalMedia(BiliItem it) {
+        if (it == null) {
+            return false;
+        }
+        if (it.videoPath != null && new File(it.videoPath).isFile()) {
+            return true;
+        }
+        if (it.remoteDir == null || it.remoteDir.length() == 0) {
+            return false;
+        }
+        // 原始目录下找含 video.m4s 的清晰度子目录，复制整个子目录（只有两三个文件）
+        String script = "d='" + it.remoteDir + "'; "
+                + "q=\"\"; for x in \"$d\"/*/; do if [ -f \"$x/video.m4s\" ]; then "
+                + "sz=$(wc -c < \"$x/video.m4s\" 2>/dev/null); "
+                + "if [ -z \"$best\" ] || [ \"$sz\" -gt \"$best\" ]; then best=$sz; q=\"$x\"; fi; fi; done; "
+                + "if [ -z \"$q\" ] && [ -f \"$d/video.m4s\" ]; then q=\"$d/\"; fi; "
+                + "if [ -z \"$q\" ]; then echo NOQ; exit 0; fi; "
+                + "mkdir -p '" + it.dirPath + "/media'; "
+                + "cp \"${q}video.m4s\" '" + it.dirPath + "/media/' && "
+                + "if [ -f \"${q}audio.m4s\" ]; then cp \"${q}audio.m4s\" '" + it.dirPath + "/media/'; fi; "
+                + "echo MEDIA_OK";
+        try {
+            String out;
+            int mode = resolveBiliMode();
+            if (mode == BILI_MODE_SHIZUKU) {
+                out = ShizukuShell.exec(script);
+            } else if (mode == BILI_MODE_ROOT) {
+                out = execSu(script);
+            } else if (mode == BILI_MODE_ADB) {
+                BiliAdb adb = BiliAdb.get(this);
+                out = adb.exec(script);
+            } else {
+                out = null;
+            }
+            if (out == null || !out.contains("MEDIA_OK")) {
+                logError("拉取缓存文件失败（" + BILI_MODE_NAMES[biliMode()] + "）："
+                        + (out == null ? "通道不可用" : out.trim()));
+                return false;
+            }
+        } catch (Throwable t) {
+            logError("拉取缓存文件异常：" + t);
+            return false;
+        }
+        File v = new File(it.dirPath + "/media/video.m4s");
+        if (!v.isFile()) {
+            return false;
+        }
+        it.videoPath = v.getAbsolutePath();
+        File a = new File(it.dirPath + "/media/audio.m4s");
+        it.audioPath = a.isFile() ? a.getAbsolutePath() : null;
+        return true;
+    }
+
+    /** 用 su 执行一条命令并返回输出 */
+    private String execSu(String script) {
+        Process p = null;
+        try {
+            p = Runtime.getRuntime().exec(new String[]{"su", "-c", script});
+            StringBuilder sb = new StringBuilder();
+            BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream(), "UTF-8"));
+            String line;
+            while ((line = r.readLine()) != null) {
+                sb.append(line).append('\n');
+            }
+            int code = waitProcess(p, 60000);
+            return code == 0 ? sb.toString() : sb.toString() + " EXIT=" + code;
+        } catch (Exception e) {
+            return null;
+        } finally {
+            if (p != null) {
+                try {
+                    p.destroy();
+                } catch (Exception ignored) {
+                }
+            }
+        }
+    }
+
     /** 执行 su 复制；成功返回 true */
     private boolean runSuImport() {
         Process p = null;
         try {
-            String cmd = "mkdir -p '" + BILI_IMPORT + "' && cp -r '" + BILI_SRC + "/.' '" + BILI_IMPORT + "/'";
+            String cmd = biliCopyCommand(false);
             p = Runtime.getRuntime().exec(new String[]{"su", "-c", cmd});
             BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream(), "UTF-8"));
             String line;
@@ -1575,16 +2025,16 @@ public class MainActivity extends Activity {
     /** Shizuku 模式：以 shell 身份把原始缓存复制到可读位置 */
     private boolean runShizukuImport() {
         try {
-            String out = ShizukuShell.exec(
-                    "mkdir -p '" + BILI_IMPORT + "' && cp -r '" + BILI_SRC + "/.' '" + BILI_IMPORT + "/' 2>&1");
+            String cmd = biliCopyCommand(false);
+            appendLog("[信息] Shizuku 导入命令：" + cmd);
+            String out = ShizukuShell.exec(cmd);
             if (out == null) {
-                logError("Shizuku 执行失败：服务未就绪或未授权");
+                logError("Shizuku 执行失败：user service 未就绪或未授权");
                 return false;
             }
-            if (out.trim().length() > 0) {
-                appendLog("[shizuku] " + out.trim());
-            }
-            return true;
+            appendLog("[shizuku] " + out.trim().replace("\n", " | "));
+            // 至少要有一个空间复制成功
+            return out.contains("OK:0") || out.contains("OK:999");
         } catch (Throwable t) {
             logError("Shizuku 导入异常：" + t);
             return false;
@@ -1799,8 +2249,7 @@ public class MainActivity extends Activity {
     private boolean runAdbImport() {
         try {
             BiliAdb adb = BiliAdb.get(this);
-            String out = adb.exec("mkdir -p '" + BILI_IMPORT + "' && cp -r '" + BILI_SRC + "/.' '"
-                    + BILI_IMPORT + "/' && echo DONE");
+            String out = adb.exec(biliCopyCommand(true));
             if (out == null) {
                 logError("adb 导入失败：未连接");
                 return false;
@@ -1877,11 +2326,21 @@ public class MainActivity extends Activity {
         });
         card.addView(panelMessage(
                 "· Shizuku：无 root 也能用 shell 身份读缓存（需装 Shizuku 并授权）\n"
-                        + "· root：su 直接读原始缓存，自动导入，最快\n"
-                        + "· adb：电脑执行一条命令导入，无需 root\n"
-                        + "· 传统：手动复制到 Download/ffmpeg-gui/bili-cache，最稳\n\n"
-                        + "权限说明：Android 11 起，普通 App 无法读取其他应用的 Android/data，"
-                        + "文件选择器里也不会显示该目录，所以需要上面某种方式配合。"));
+                        + "· root：su 直接读原始缓存，最稳\n"
+                        + "· adb：无线调试连上后同样直读，不用 root\n"
+                        + "· 传统：直接选视频/音频文件（3.2 方式），不依赖任何权限\n\n"
+                        + "直读模式不复制 m4s：由 shell 端 ffmpeg 直接读 B站 缓存、"
+                        + "把成品写到 Download/ffmpeg-gui，只占成品大小的空间。"
+                        + "读到的缓存路径会记住，下次进来不必重新扫描。"));
+        LinearLayout testRow = panelRow(card);
+        Button bTest = panelButton("通道自检", R.drawable.bg_btn_muted, R.attr.cBtnMutedText);
+        bTest.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showBiliChannelTest();
+            }
+        });
+        testRow.addView(bTest);
         panelBack(root, null, null);
         panelShow(root);
     }
@@ -1899,61 +2358,433 @@ public class MainActivity extends Activity {
     /** 卡片点击后的短暂动效中，避免连点重复进入 */
     private boolean biliCardBusy = false;
 
-    /** 入口：扫描缓存并展示 */
-    private void showBiliCache() {
-        if (!checkReady()) {
+    /* ---------- B站缓存直读：路径缓存 + shell 端 ffmpeg ---------- */
+
+    /** 当前实际生效的访问方式（扫描/读取时确定） */
+    private int biliActive = BILI_MODE_TRAD;
+    /** 最近一次列表（合成完成后返回列表用） */
+    private java.util.List<BiliItem> lastBiliItems = null;
+    private int lastBiliPage = 0;
+    /** shell 端 ffmpeg：/data/local/tmp 可执行；App 私有目录 shell 读不到，所以先落到 /sdcard 再让 shell 复制 */
+    private static final String SHELL_FFMPEG_DIR = "/data/local/tmp/ffg";
+    private static final String SHELL_FFMPEG = SHELL_FFMPEG_DIR + "/ffmpeg";
+    private static final String SHARED_BIN = OUT_DIR + "/bin/ffmpeg";
+    /** 缓存索引 prefs key：路径 + 列表直接存下来，下次秒开 */
+    private static final String PREF_BILI_INDEX = "bili_index";
+
+    /** shell 单引号转义 */
+    private static String shq(String s) {
+        if (s == null) {
+            return "";
+        }
+        return s.replace("'", "'\\''");
+    }
+
+    /** 用当前方式执行一条命令（Shizuku / root / adb）；不可用返回 null */
+    private String privExec(String cmd) {
+        if (cmd == null || cmd.length() == 0) {
+            return null;
+        }
+        try {
+            if (biliActive == BILI_MODE_SHIZUKU) {
+                return ShizukuShell.exec(cmd);
+            } else if (biliActive == BILI_MODE_ROOT) {
+                return execSu(cmd);
+            } else if (biliActive == BILI_MODE_ADB) {
+                return BiliAdb.get(this).exec(cmd);
+            }
+        } catch (Throwable t) {
+            logError("通道命令异常：" + t);
+        }
+        return null;
+    }
+
+    /** 把内置 ffmpeg 放到 shell 能执行的位置（/data/local/tmp） */
+    private boolean stageShellFfmpeg() {
+        try {
+            File shared = new File(SHARED_BIN);
+            if (!shared.isFile() || shared.length() != ffmpegBin.length()) {
+                File dir = shared.getParentFile();
+                if (dir != null && !dir.isDirectory() && !dir.mkdirs()) {
+                    return false;
+                }
+                java.io.FileInputStream in = null;
+                java.io.FileOutputStream out = null;
+                try {
+                    in = new java.io.FileInputStream(ffmpegBin);
+                    out = new java.io.FileOutputStream(shared);
+                    byte[] buf = new byte[64 * 1024];
+                    int n;
+                    while ((n = in.read(buf)) > 0) {
+                        out.write(buf, 0, n);
+                    }
+                } finally {
+                    if (in != null) {
+                        try {
+                            in.close();
+                        } catch (Exception ignored) {
+                        }
+                    }
+                    if (out != null) {
+                        try {
+                            out.close();
+                        } catch (Exception ignored) {
+                        }
+                    }
+                }
+            }
+            String r = privExec("mkdir -p '" + SHELL_FFMPEG_DIR + "' && cp '" + shq(SHARED_BIN)
+                    + "' '" + SHELL_FFMPEG + "' && chmod 755 '" + SHELL_FFMPEG + "' && echo STAGE_OK");
+            return r != null && r.contains("STAGE_OK");
+        } catch (Throwable t) {
+            logError("准备 shell ffmpeg 失败：" + t);
+            return false;
+        }
+    }
+
+    /**
+     * 单个空间的扫描脚本：输出
+     * ==E|<条目目录> / 一行 entry.json / Q|<清晰度目录>|视频字节|音频字节 / C|<封面> / ==Z
+     */
+    private String biliScanScript(String root) {
+        StringBuilder s = new StringBuilder();
+        s.append("R='").append(shq(root)).append("'; ");
+        s.append("if [ ! -d \"$R\" ]; then echo NODIR; exit 0; fi; echo \"ROOT|$R\"; ");
+        s.append("emit(){ d=\"$1\"; [ -f \"$d/entry.json\" ] || return 0; ");
+        s.append("echo \"==E|$d\"; head -c 8000 \"$d/entry.json\"; echo; ");
+        s.append("for q in \"$d\"/*/; do [ -f \"$q/video.m4s\" ] || continue; ");
+        s.append("sz=$(wc -c < \"$q/video.m4s\" 2>/dev/null); az=0; ");
+        s.append("[ -f \"$q/audio.m4s\" ] && az=$(wc -c < \"$q/audio.m4s\" 2>/dev/null); ");
+        s.append("echo \"Q|${q%/}|$sz|$az\"; done; ");
+        s.append("if [ -f \"$d/video.m4s\" ]; then sz=$(wc -c < \"$d/video.m4s\"); az=0; ");
+        s.append("[ -f \"$d/audio.m4s\" ] && az=$(wc -c < \"$d/audio.m4s\"); ");
+        s.append("echo \"Q|$d|$sz|$az\"; fi; ");
+        s.append("[ -f \"$d/cover.jpg\" ] && echo \"C|$d/cover.jpg\"; echo \"==Z\"; }; ");
+        s.append("n=0; for a in \"$R\"/*; do [ -d \"$a\" ] || continue; ");
+        s.append("if [ -f \"$a/entry.json\" ]; then n=$((n+1)); emit \"$a\"; else ");
+        s.append("for b in \"$a\"/*; do [ -d \"$b\" ] || continue; ");
+        s.append("if [ -f \"$b/entry.json\" ]; then n=$((n+1)); emit \"$b\"; fi; done; fi; ");
+        s.append("[ $n -ge 120 ] && break; done; echo \"==DONE\"");
+        return s.toString();
+    }
+
+    /** 解析扫描结果到条目列表 */
+    private void parseBiliScan(String space, String out, java.util.List<BiliItem> into) {
+        if (out == null) {
             return;
         }
-        // adb / hook 是说明类页面，直接在主线程判断
-        if (biliMode() == BILI_MODE_ADB) {
-            showBiliAdbPanel();
+        String dir = null;
+        StringBuilder json = null;
+        String cover = "";
+        String bestQ = null;
+        long bestV = -1;
+        long bestA = 0;
+        for (String raw : out.split("\n")) {
+            String line = raw.trim();
+            if (line.length() == 0) {
+                continue;
+            }
+            if (line.startsWith("==E|")) {
+                dir = line.substring(4);
+                json = new StringBuilder();
+                cover = "";
+                bestQ = null;
+                bestV = -1;
+                bestA = 0;
+            } else if (line.startsWith("Q|")) {
+                String[] p = line.split("\\|");
+                if (p.length >= 4) {
+                    try {
+                        long v = Long.parseLong(p[2].trim());
+                        long a = Long.parseLong(p[3].trim());
+                        if (v > bestV) {
+                            bestV = v;
+                            bestA = a;
+                            bestQ = p[1];
+                        }
+                    } catch (Exception ignored) {
+                    }
+                }
+            } else if (line.startsWith("C|")) {
+                cover = line.substring(2);
+            } else if (line.startsWith("==Z")) {
+                BiliItem it = buildDirectItem(space, dir, json == null ? "" : json.toString(),
+                        bestQ, bestV, bestA, cover);
+                if (it != null) {
+                    into.add(it);
+                }
+                dir = null;
+                json = null;
+            } else if (json != null) {
+                json.append(line);
+            }
+        }
+    }
+
+    private BiliItem buildDirectItem(String space, String dir, String json, String bestQ,
+                                     long videoBytes, long audioBytes, String cover) {
+        if (dir == null || bestQ == null || videoBytes <= 0) {
+            return null;
+        }
+        BiliItem it = new BiliItem();
+        it.direct = true;
+        it.dirPath = dir;
+        it.space = "999".equals(space) ? 999 : 0;
+        it.remoteDir = bestQ;
+        it.videoPath = bestQ + "/video.m4s";
+        it.audioPath = audioBytes > 0 ? bestQ + "/audio.m4s" : null;
+        it.totalSize = videoBytes + Math.max(0, audioBytes);
+        String title = jsonStr(json, "title");
+        String season = jsonStr(json, "season_title");
+        String part = jsonStr(json, "part");
+        it.title = title.length() > 0 ? title : (part.length() > 0 ? part : lastSegment(dir));
+        it.subTitle = season.length() > 0 && !season.equals(it.title) ? season
+                : (part.length() > 0 && !part.equals(it.title) ? part : "");
+        it.quality = bestQ.equals(dir) ? "" : lastSegment(bestQ);
+        it.qualityDesc = jsonStr(json, "quality_pithy_description");
+        long ms = jsonLong(json, "total_time_milli");
+        if (ms <= 0) {
+            ms = jsonLong(json, "total_time") * 1000L;
+        }
+        it.durationMs = ms;
+        it.coverRemote = cover.length() > 0 ? cover : dir + "/cover.jpg";
+        return it;
+    }
+
+    private static String lastSegment(String path) {
+        if (path == null) {
+            return "";
+        }
+        int i = path.lastIndexOf('/');
+        return i >= 0 ? path.substring(i + 1) : path;
+    }
+
+    private String jsonStr(String json, String key) {
+        if (json == null || json.length() == 0) {
+            return "";
+        }
+        try {
+            java.util.regex.Matcher m = java.util.regex.Pattern
+                    .compile("\"" + key + "\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").matcher(json);
+            if (m.find()) {
+                return jsonUnescape(m.group(1));
+            }
+        } catch (Throwable ignored) {
+        }
+        return "";
+    }
+
+    private long jsonLong(String json, String key) {
+        if (json == null || json.length() == 0) {
+            return 0;
+        }
+        try {
+            java.util.regex.Matcher m = java.util.regex.Pattern
+                    .compile("\"" + key + "\"\\s*:\\s*(-?\\d+)").matcher(json);
+            if (m.find()) {
+                return Long.parseLong(m.group(1));
+            }
+        } catch (Throwable ignored) {
+        }
+        return 0;
+    }
+
+    private static String jsonUnescape(String s) {
+        if (s.indexOf('\\') < 0) {
+            return s;
+        }
+        StringBuilder b = new StringBuilder();
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c == '\\' && i + 1 < s.length()) {
+                char n = s.charAt(++i);
+                if (n == 'n') {
+                    b.append('\n');
+                } else if (n == 'r') {
+                    b.append('\r');
+                } else if (n == 't') {
+                    b.append('\t');
+                } else if (n == 'u' && i + 4 < s.length()) {
+                    try {
+                        b.append((char) Integer.parseInt(s.substring(i + 1, i + 5), 16));
+                        i += 4;
+                    } catch (Exception e) {
+                        b.append(n);
+                    }
+                } else {
+                    b.append(n);
+                }
+            } else {
+                b.append(c);
+            }
+        }
+        return b.toString();
+    }
+
+    /** 通过特权通道扫描两个空间；通道不可用返回 null，扫到但没条目返回空列表 */
+    private java.util.List<BiliItem> scanBiliChannel(int mode) {
+        biliActive = mode;
+        java.util.List<BiliItem> items = new java.util.ArrayList<BiliItem>();
+        boolean rootFound = false;
+        StringBuilder roots = new StringBuilder();
+        for (String[] src : BILI_SRC_ALL) {
+            String out = privExec(biliScanScript(src[1]));
+            if (out == null) {
+                return null;
+            }
+            if (!out.contains("NODIR")) {
+                rootFound = true;
+                if (roots.length() > 0) {
+                    roots.append("  ");
+                }
+                roots.append(src[0]).append(':').append(src[1]);
+            }
+            parseBiliScan(src[0], out, items);
+            if (!out.contains("==DONE")) {
+                logWarn("扫描 " + src[1] + " 输出不完整（可能条目多被截断）");
+            }
+        }
+        if (prefs != null && roots.length() > 0) {
+            prefs.edit().putString("bili_paths", roots.toString()).apply();
+        }
+        if (!rootFound) {
+            return new java.util.ArrayList<BiliItem>();
+        }
+        java.util.Collections.sort(items, new java.util.Comparator<BiliItem>() {
+            @Override
+            public int compare(BiliItem a, BiliItem b) {
+                if (a.space != b.space) {
+                    return a.space - b.space;
+                }
+                return a.title.compareTo(b.title);
+            }
+        });
+        return items;
+    }
+
+    /** 缓存索引存取（路径缓存：下次进来先用这个，再后台刷新） */
+    private void saveBiliIndex(java.util.List<BiliItem> items) {
+        if (prefs == null) {
             return;
         }
-        // root 可用性检查要跑 su，可能弹授权框并阻塞：一律放到后台线程
-        LinearLayout root = panelRoot("B站缓存", "正在检查访问方式并扫描缓存…");
-        panelCard(root).addView(panelMessage("稍候…"));
-        panelBack(root, null, null);
-        panelShow(root);
+        try {
+            org.json.JSONArray arr = new org.json.JSONArray();
+            for (BiliItem it : items) {
+                org.json.JSONObject o = new org.json.JSONObject();
+                o.put("t", it.title);
+                o.put("s", it.subTitle);
+                o.put("d", it.dirPath);
+                o.put("v", it.videoPath == null ? "" : it.videoPath);
+                o.put("a", it.audioPath == null ? "" : it.audioPath);
+                o.put("q", it.quality);
+                o.put("qd", it.qualityDesc);
+                o.put("sz", it.totalSize);
+                o.put("ms", it.durationMs);
+                o.put("sp", it.space);
+                o.put("cr", it.coverRemote == null ? "" : it.coverRemote);
+                o.put("cp", it.coverPath == null ? "" : it.coverPath);
+                o.put("di", it.direct);
+                arr.put(o);
+            }
+            prefs.edit().putString(PREF_BILI_INDEX, arr.toString()).apply();
+        } catch (Throwable t) {
+            logDebug("保存缓存索引失败：" + t);
+        }
+    }
+
+    private java.util.List<BiliItem> loadBiliIndex() {
+        java.util.List<BiliItem> out = new java.util.ArrayList<BiliItem>();
+        if (prefs == null) {
+            return out;
+        }
+        try {
+            String str = prefs.getString(PREF_BILI_INDEX, "");
+            if (str == null || str.length() == 0) {
+                return out;
+            }
+            org.json.JSONArray arr = new org.json.JSONArray(str);
+            for (int i = 0; i < arr.length(); i++) {
+                org.json.JSONObject o = arr.getJSONObject(i);
+                BiliItem it = new BiliItem();
+                it.title = o.optString("t", "");
+                it.subTitle = o.optString("s", "");
+                it.dirPath = o.optString("d", "");
+                String v = o.optString("v", "");
+                String a = o.optString("a", "");
+                it.videoPath = v.length() > 0 ? v : null;
+                it.audioPath = a.length() > 0 ? a : null;
+                it.quality = o.optString("q", "");
+                it.qualityDesc = o.optString("qd", "");
+                it.totalSize = o.optLong("sz", 0);
+                it.durationMs = o.optLong("ms", 0);
+                it.space = o.optInt("sp", 0);
+                it.coverRemote = o.optString("cr", "");
+                String cp = o.optString("cp", "");
+                it.coverPath = cp.length() > 0 ? cp : null;
+                it.direct = o.optBoolean("di", false);
+                out.add(it);
+            }
+        } catch (Throwable t) {
+            logDebug("读取缓存索引失败：" + t);
+        }
+        return out;
+    }
+
+    private File coverCacheFile(String remote) {
+        File dir = new File(getCacheDir(), "bili-cover");
+        String h = Integer.toHexString(remote.hashCode()) + "_" + remote.length();
+        return new File(dir, h + ".jpg");
+    }
+
+    /** 封面加载：本地文件直接用；直读条目走特权通道取 base64 再解码缓存 */
+    private void loadBiliCoverAny(final ImageView iv, final BiliItem it) {
+        if (it.coverPath != null && new File(it.coverPath).isFile()) {
+            loadBiliCover(iv, it.coverPath);
+            return;
+        }
+        final String remote = it.coverRemote != null && it.coverRemote.length() > 0
+                ? it.coverRemote : (it.dirPath.length() > 0 ? it.dirPath + "/cover.jpg" : "");
+        if (remote.length() == 0 || it.space >= 0 && biliActive == BILI_MODE_TRAD) {
+            return;
+        }
+        final File cache = coverCacheFile(remote);
+        if (cache.isFile() && cache.length() > 0) {
+            it.coverPath = cache.getAbsolutePath();
+            loadBiliCover(iv, it.coverPath);
+            return;
+        }
+        iv.setTag("R:" + remote);
         new Thread(new Runnable() {
             @Override
             public void run() {
-                // 在后台确定实际模式（这里才调用 su，避免卡主线程）
-                final int useMode = resolveBiliMode();
-                if (biliMode() == BILI_MODE_ROOT && useMode != BILI_MODE_ROOT) {
-                    ui.post(new Runnable() {
-                        @Override
-                        public void run() {
-                            toast("未获得 root 授权，已回落到传统方式");
-                            setBiliMode(BILI_MODE_TRAD);
-                        }
-                    });
+                byte[] bytes = null;
+                try {
+                    String b64 = privExec("base64 '" + shq(remote) + "' 2>/dev/null");
+                    if (b64 != null && b64.trim().length() > 0) {
+                        bytes = android.util.Base64.decode(b64.trim(), android.util.Base64.DEFAULT);
+                    }
+                } catch (Throwable ignored) {
                 }
-                // root / Shizuku：先把原始缓存导入到可读位置（导入失败就继续用已有内容）
-                if (useMode == BILI_MODE_ROOT) {
-                    boolean ok = runSuImport();
-                    appendLog("[信息] B站缓存：root 导入" + (ok ? "成功" : "失败"));
-                } else if (useMode == BILI_MODE_SHIZUKU) {
-                    boolean ok = runShizukuImport();
-                    appendLog("[信息] B站缓存：Shizuku 导入" + (ok ? "成功" : "失败"));
+                if (bytes == null || bytes.length == 0) {
+                    return;
                 }
-                final File rootDir = findBiliRoot();
-                final java.util.List<BiliItem> items = new java.util.ArrayList<BiliItem>();
-                if (rootDir != null) {
-                    collectBiliItems(rootDir, items, 0);
+                try {
+                    File dir = cache.getParentFile();
+                    if (dir != null && !dir.isDirectory() && !dir.mkdirs()) {
+                        return;
+                    }
+                    java.io.FileOutputStream o = new java.io.FileOutputStream(cache);
+                    o.write(bytes);
+                    o.close();
+                } catch (Throwable ignored) {
+                    return;
                 }
+                it.coverPath = cache.getAbsolutePath();
                 ui.post(new Runnable() {
                     @Override
                     public void run() {
-                        if (isFinishing()) {
-                            return;
-                        }
-                        if (items.isEmpty()) {
-                            showBiliGuidePanel(rootDir);
-                        } else {
-                            appendLog("[信息] B站缓存：在 " + rootDir.getAbsolutePath()
-                                    + " 找到 " + items.size() + " 个缓存（方式："
-                                    + BILI_MODE_NAMES[biliMode()] + "）");
-                            showBiliListPanel(items, 0);
+                        if (("R:" + remote).equals(iv.getTag()) && iv.isAttachedToWindow()) {
+                            loadBiliCover(iv, cache.getAbsolutePath());
                         }
                     }
                 });
@@ -1961,24 +2792,134 @@ public class MainActivity extends Activity {
         }).start();
     }
 
-    /** 找不到可读缓存时的引导页：说明系统限制 + 手动复制步骤 */
-    private void showBiliGuidePanel(File foundRoot) {
-        LinearLayout root = panelRoot("B站缓存", foundRoot == null ? "没有找到可访问的缓存目录"
-                : "缓存目录里没有可用的条目");
+    /** 直读条目：从 m4s 头部读编码标签（av01/hvc1/avc1/vp09） */
+    private void probeDirectCodec(BiliItem it) {
+        if (it == null || it.videoPath == null || it.codec.length() > 0) {
+            return;
+        }
+        String tag = privExec("head -c 65536 '" + shq(it.videoPath)
+                + "' 2>/dev/null | grep -E -o 'av01|hvc1|hev1|avc1|vp09' | head -1");
+        if (tag == null) {
+            return;
+        }
+        tag = tag.trim();
+        if (tag.startsWith("av01")) {
+            it.codec = "av1";
+        } else if (tag.startsWith("hvc1") || tag.startsWith("hev1")) {
+            it.codec = "hevc";
+        } else if (tag.startsWith("avc1")) {
+            it.codec = "h264";
+        } else if (tag.startsWith("vp09")) {
+            it.codec = "vp9";
+        }
+    }
+
+    /** 通道不可用时的说明文字 */
+    private String channelProblemText(int mode) {
+        StringBuilder b = new StringBuilder();
+        if (mode == BILI_MODE_SHIZUKU) {
+            b.append("Shizuku 通道执行失败。\n").append(ShizukuShell.diagnose());
+        } else if (mode == BILI_MODE_ROOT) {
+            b.append("root 通道不可用：su 未授权或超时。\n请在 root 授权弹窗里允许，"
+                    + "或到「访问方式」改回自动/Shizuku。");
+        } else if (mode == BILI_MODE_ADB) {
+            b.append("adb 未连接：请先在「访问方式 → adb」里完成无线调试的配对与连接。");
+        } else {
+            b.append("访问通道不可用。");
+        }
+        String saved = prefs == null ? "" : prefs.getString("bili_paths", "");
+        if (saved.length() > 0) {
+            b.append("\n上次缓存的路径：").append(saved);
+        }
+        return b.toString();
+    }
+
+    /** 直读合成：shell 端 ffmpeg 直接读 B站 缓存、把成品写到 Download，不复制几个 GB 的 m4s */
+    private void doBiliMergeDirect(final BiliItem it, final boolean transcode) {
+        if (!it.direct) {
+            return;
+        }
+        setStatus("B站缓存：正在准备 shell 端 ffmpeg…");
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final long t0 = System.currentTimeMillis();
+                if (!stageShellFfmpeg()) {
+                    ui.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            toast("shell 端 ffmpeg 准备失败，请用「选文件合成」或看「通道自检」");
+                            setStatus("B站缓存：准备失败");
+                        }
+                    });
+                    return;
+                }
+                File out = uniqueFile(new File(OUT_DIR, safeFileName(it.title) + "_" + ts() + ".mp4"));
+                StringBuilder c = new StringBuilder();
+                c.append("'").append(SHELL_FFMPEG).append("' -y -hide_banner -nostdin -loglevel warning ");
+                c.append("-i '").append(shq(it.videoPath)).append("' ");
+                if (it.audioPath != null) {
+                    c.append("-i '").append(shq(it.audioPath)).append("' ");
+                }
+                c.append("-map 0:v:0 ");
+                if (it.audioPath != null) {
+                    c.append("-map 1:a:0? ");
+                }
+                if (transcode) {
+                    c.append("-c:v libx264 -crf 23 -preset medium -c:a aac -b:a 192k ")
+                            .append("-movflags +faststart ");
+                } else {
+                    c.append("-c copy ");
+                }
+                c.append("'").append(shq(out.getAbsolutePath())).append("' 2>&1; echo MERGE_RC=$?");
+                appendLog("[信息] B站缓存直读合成：" + (transcode ? "转 H.264" : "-c 流合并")
+                        + "（不复制原缓存）");
+                String res = privExec(c.toString());
+                final long cost = System.currentTimeMillis() - t0;
+                boolean ok = out.isFile() && out.length() > 0;
+                if (res != null) {
+                    String tail = res.trim();
+                    appendLog("[合成] " + tail.substring(Math.max(0, tail.length() - 300))
+                            .replace("\n", " | "));
+                    if (res.contains("MERGE_RC=") && !res.contains("MERGE_RC=0")) {
+                        ok = false;
+                    }
+                } else {
+                    logError("B站缓存直读合成：通道无返回");
+                    ok = false;
+                }
+                final boolean fok = ok;
+                final String fout = out.getAbsolutePath();
+                ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        showBiliMergeDone(it, fout, fok, cost);
+                    }
+                });
+            }
+        }).start();
+    }
+
+    private void showBiliMergeDone(final BiliItem it, final String outPath,
+                                   final boolean ok, final long costMs) {
+        setStatus(ok ? "B站缓存：合成完成" : "B站缓存：合成失败");
+        appendLog("[信息] B站缓存合成" + (ok ? "完成：" : "失败：") + outPath);
+        LinearLayout root = panelRoot(ok ? "合成完成" : "合成失败", it.title);
         LinearLayout card = panelCard(root);
-        card.addView(panelMessage(
-                "从 Android 11 起，系统会对其他应用的 Android/data 目录做硬性隐藏：\n"
-                        + "· 普通应用直接读取会被拒绝；\n"
-                        + "· 文件选择器里连 Android 里的 data 文件夹都不显示；\n"
-                        + "· 「所有文件访问权限」也不包含其他应用的 Android/data。\n\n"
-                        + "本机实测（Android 16）同样如此，所以需要手动复制一次：\n"
-                        + "1. 打开「文件管理 → 手机存储 → Android → data → tv.danmaku.bili → download」\n"
-                        + "2. 把 download 里的缓存文件夹复制到：\n"
-                        + "    Download/ffmpeg-gui/bili-cache\n"
-                        + "3. 回到这里点「重新扫描」\n\n"
-                        + "（用支持访问 Android/data 的文件管理器复制即可，App 本身不需要 root）"));
+        if (ok) {
+            card.addView(panelMessage("输出文件：\n" + outPath
+                    + "\n\n大小：" + human(new File(outPath).length())
+                    + " · 用时约 " + Math.max(1, costMs / 1000) + " 秒"
+                    + "\n方式：直读 B站 原始缓存（没有复制原片，只占成品大小）"));
+        } else {
+            card.addView(panelMessage("没有生成成品。常见原因：\n"
+                    + "· 访问通道中途失效（可点「通道自检」确认）\n"
+                    + "· 内置 ffmpeg 不支持该编码（AV1 转码需要 AV1 解码器）\n"
+                    + "· 手机空间不足\n\n"
+                    + "也可以点「选文件合成」，手动选 video.m4s 和 audio.m4s 来合并。"));
+        }
         LinearLayout row = panelRow(card);
-        Button bOpen = panelButton("打开下载目录", R.drawable.bg_btn_muted, R.attr.cBtnMutedText);
+        Button bOpen = panelButton("打开输出文件夹", R.drawable.bg_btn_muted, R.attr.cBtnMutedText);
         bOpen.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -1986,31 +2927,214 @@ public class MainActivity extends Activity {
             }
         });
         row.addView(bOpen);
-        Button bRescan = panelButton("重新扫描", R.drawable.bg_btn_primary, R.attr.cBtnPrimaryText);
-        bRescan.setOnClickListener(new View.OnClickListener() {
+        Button bBack = panelButton("返回列表", R.drawable.bg_btn_muted, R.attr.cBtnMutedText, FLASH_TEXT);
+        bBack.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                showBiliCache();
+                panelDismiss(null);
+                if (lastBiliItems != null && !lastBiliItems.isEmpty()) {
+                    showBiliListPanel(lastBiliItems, lastBiliPage);
+                } else {
+                    showBiliCache();
+                }
             }
         });
-        row.addView(bRescan);
-        LinearLayout row2 = panelRow(card);
-        Button bMode = panelButton("切换访问方式", R.drawable.bg_btn_muted, R.attr.cBtnMutedText);
+        row.addView(bBack);
+        panelBack(root, null, null);
+        panelShow(root);
+    }
+
+    /** 通道自检：把 Shizuku / root / adb 三条通道逐条跑一遍，结果直接显示，方便定位卡点 */
+    private void showBiliChannelTest() {
+        LinearLayout root = panelRoot("B站缓存 · 通道自检", "逐条检测可用方式");
+        ScrollView sv = new ScrollView(this);
+        sv.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(300)));
+        root.addView(sv);
+        LinearLayout card = panelCard(sv);
+        final TextView out = panelMessage("正在检测…（root 那条首次可能弹授权）");
+        card.addView(out);
+        panelBack(root, null, null);
+        panelShow(root);
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                StringBuilder b = new StringBuilder();
+                String probe = "id; echo ---; ls -d /storage/emulated/0/Android/data/tv.danmaku.bili/download "
+                        + "/storage/emulated/999/Android/data/tv.danmaku.bili/download 2>&1";
+                b.append("【Shizuku】装=").append(shizukuInstalled())
+                        .append(" 授权=").append(ShizukuShell.granted()).append('\n');
+                b.append(ShizukuShell.diagnose()).append('\n');
+                String r1 = ShizukuShell.exec(probe);
+                b.append("exec→ ").append(r1 == null ? "null" : r1.trim().replace("\n", " | ")).append('\n');
+                b.append("\n【root】可用=").append(hasRoot()).append('\n');
+                String r2 = execSu(probe);
+                b.append("exec→ ").append(r2 == null ? "null" : r2.trim().replace("\n", " | ")).append('\n');
+                b.append("\n【adb 无线调试】");
+                try {
+                    String r3 = BiliAdb.get(getApplicationContext()).exec(probe);
+                    b.append("exec→ ").append(r3 == null ? "null" : r3.trim().replace("\n", " | "));
+                } catch (Throwable t) {
+                    b.append("未连接（").append(t.getClass().getSimpleName()).append("）");
+                }
+                b.append("\n\n【当前实际方式】").append(BILI_MODE_NAMES[biliActive]);
+                final String text = b.toString();
+                ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (out.isAttachedToWindow()) {
+                            out.setText(text);
+                        }
+                    }
+                });
+            }
+        }).start();
+    }
+
+    /** 入口：直读 B站 缓存并展示（路径会缓存下来，下次直接进） */
+        private void showBiliCache() {
+        if (!checkReady()) {
+            return;
+        }
+        LinearLayout root = panelRoot("B站缓存", "正在读取缓存目录…");
+        panelCard(root).addView(panelMessage("稍候…"));
+        panelBack(root, null, null);
+        panelShow(root);
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final int mode = resolveBiliMode();
+                // 传统：直接像 3.2 一样弹文件选择器，不建任何缓存区
+                if (mode == BILI_MODE_TRAD) {
+                    ui.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            showBiliTradPanel();
+                        }
+                    });
+                    return;
+                }
+                java.util.List<BiliItem> items = scanBiliChannel(mode);
+                // 自动方式下首选通道失败就换另一条再试一次
+                if (items == null && biliMode() == BILI_MODE_AUTO) {
+                    int alt = mode == BILI_MODE_SHIZUKU ? BILI_MODE_ROOT : BILI_MODE_SHIZUKU;
+                    if ((alt == BILI_MODE_ROOT && hasRoot())
+                            || (alt == BILI_MODE_SHIZUKU && shizukuReady())) {
+                        items = scanBiliChannel(alt);
+                    }
+                }
+                final java.util.List<BiliItem> found = items;
+                final int usedMode = biliActive;
+                final java.util.List<BiliItem> cached = found == null ? loadBiliIndex() : null;
+                ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (isFinishing()) {
+                            return;
+                        }
+                        if (found == null) {
+                            if (usedMode == BILI_MODE_ADB) {
+                                showBiliAdbPanel();
+                                return;
+                            }
+                            if (cached != null && !cached.isEmpty()) {
+                                toast("通道暂时不可用，先显示上次缓存的列表");
+                                appendLog("[警告] B站缓存：通道不可用，显示缓存列表（"
+                                        + BILI_MODE_NAMES[usedMode] + "）");
+                                showBiliListPanel(cached, 0);
+                            } else {
+                                showBiliGuidePanel("读不到 B站 缓存目录",
+                                        channelProblemText(usedMode));
+                            }
+                            return;
+                        }
+                        if (found.isEmpty()) {
+                            showBiliGuidePanel("缓存目录里没有可合并的视频",
+                                    "扫描成功，但两个空间里都没有找到含 video.m4s 的条目。\n"
+                                            + "请先在 B站 App 里把视频下载完成（只缓存不算下载）。");
+                            return;
+                        }
+                        appendLog("[信息] B站缓存：直读到 " + found.size() + " 个缓存（方式："
+                                + BILI_MODE_NAMES[usedMode] + "，路径已缓存，下次直接进）");
+                        showBiliListPanel(found, 0);
+                    }
+                });
+            }
+        }).start();
+    }
+
+    /** 传统方式面板：不依赖任何权限，直接去选文件；也留一个进「访问方式」的入口 */
+    private void showBiliTradPanel() {
+        LinearLayout root = panelRoot("B站缓存", "传统方式：直接选两个文件合成");
+        LinearLayout card = panelCard(root);
+        card.addView(panelMessage("传统方式不需要任何权限：先选视频（video.m4s 或 mp4），"
+                + "再选音频（audio.m4s 或 m4a），自动用 -c copy 合成 MP4。\n\n"
+                + "想直接读 B站 缓存列表，点「访问方式」启用 Shizuku / root / adb；"
+                + "配好后会自动扫描缓存目录。"));
+        LinearLayout row = panelRow(card);
+        Button bPick = panelButton("选择文件合成", R.drawable.bg_btn_primary, R.attr.cBtnPrimaryText);
+        bPick.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                doBiliStart();
+            }
+        });
+        row.addView(bPick);
+        Button bMode = panelButton("访问方式", R.drawable.bg_btn_muted, R.attr.cBtnMutedText);
         bMode.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 showBiliModePanel();
             }
         });
-        row2.addView(bMode);
-        Button bManual = panelButton("手动选文件", R.drawable.bg_btn_muted, R.attr.cBtnMutedText);
-        bManual.setOnClickListener(new View.OnClickListener() {
+        row.addView(bMode);
+        panelBack(root, null, null);
+        panelShow(root);
+    }
+
+    /** 读不到缓存时的引导页：直接给「选文件合成」入口，不再让人手动复制缓存区 */
+        private void showBiliGuidePanel(String subtitle, String reason) {
+        LinearLayout root = panelRoot("B站缓存", subtitle);
+        LinearLayout card = panelCard(root);
+        card.addView(panelMessage(reason
+                + "\n\n也可以直接用「选文件合成」（3.2 的方式）：不需要任何权限，"
+                + "分别选中 video.m4s 和 audio.m4s 就能合并。"));
+        LinearLayout row = panelRow(card);
+        Button bPick = panelButton("选文件合成", R.drawable.bg_btn_primary, R.attr.cBtnPrimaryText);
+        bPick.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                showBiliManualPanel();
+                doBiliStart();
             }
         });
-        row2.addView(bManual);
+        row.addView(bPick);
+        Button bMode = panelButton("访问方式", R.drawable.bg_btn_muted, R.attr.cBtnMutedText);
+        bMode.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showBiliModePanel();
+            }
+        });
+        row.addView(bMode);
+        LinearLayout row2 = panelRow(card);
+        Button bRescan = panelButton("重新扫描", R.drawable.bg_btn_muted, R.attr.cBtnMutedText);
+        bRescan.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showBiliCache();
+            }
+        });
+        row2.addView(bRescan);
+        if (biliActive == BILI_MODE_ADB) {
+            Button bAdb = panelButton("adb 配对", R.drawable.bg_btn_muted, R.attr.cBtnMutedText);
+            bAdb.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    showBiliAdbPanel();
+                }
+            });
+            row2.addView(bAdb);
+        }
         panelBack(root, null, null);
         panelShow(root);
     }
@@ -2019,8 +3143,18 @@ public class MainActivity extends Activity {
     private void showBiliListPanel(final java.util.List<BiliItem> items, final int page) {
         final int pages = Math.max(1, (items.size() + BILI_PAGE_SIZE - 1) / BILI_PAGE_SIZE);
         final int cur = Math.max(0, Math.min(page, pages - 1));
+        lastBiliItems = items;
+        lastBiliPage = cur;
+        int c999 = 0;
+        for (BiliItem x : items) {
+            if (x.space == 999) {
+                c999++;
+            }
+        }
         LinearLayout root = panelRoot("B站缓存",
-                "共 " + items.size() + " 个缓存 · 第 " + (cur + 1) + "/" + pages + " 页");
+                "共 " + items.size() + " 个缓存"
+                        + (c999 > 0 ? "（双开 " + c999 + "）" : "")
+                        + " · 第 " + (cur + 1) + "/" + pages + " 页");
         // 卡片区固定高度 + 可滚动：一页 6 个卡片不会把面板撑出屏幕
         ScrollView sv = new ScrollView(this);
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
@@ -2049,8 +3183,9 @@ public class MainActivity extends Activity {
             row.addView(panelSpacer());
         }
 
-        // 分页条
-        LinearLayout nav = panelRow(card);
+        // 分页条（放在滚动区外，不用翻到底也能点）
+        LinearLayout footer = panelCard(root);
+        LinearLayout nav = panelRow(footer);
         Button prev = panelButton("上一页", R.drawable.bg_btn_muted, R.attr.cBtnMutedText);
         prev.setEnabled(cur > 0);
         prev.setOnClickListener(new View.OnClickListener() {
@@ -2070,8 +3205,8 @@ public class MainActivity extends Activity {
         });
         nav.addView(next);
 
-        // 访问方式与旧的手动合成入口
-        LinearLayout extra = panelRow(card);
+        // 访问方式与选文件入口
+        LinearLayout extra = panelRow(footer);
         Button bMode = panelButton("访问方式", R.drawable.bg_btn_muted, R.attr.cBtnMutedText);
         bMode.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -2080,11 +3215,19 @@ public class MainActivity extends Activity {
             }
         });
         extra.addView(bMode);
-        Button bManual = panelButton("手动选文件", R.drawable.bg_btn_muted, R.attr.cBtnMutedText);
+        Button bRefresh = panelButton("刷新", R.drawable.bg_btn_muted, R.attr.cBtnMutedText);
+        bRefresh.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showBiliCache();
+            }
+        });
+        extra.addView(bRefresh);
+        Button bManual = panelButton("选文件合成", R.drawable.bg_btn_muted, R.attr.cBtnMutedText);
         bManual.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                showBiliManualPanel();
+                doBiliStart();
             }
         });
         extra.addView(bManual);
@@ -2094,13 +3237,12 @@ public class MainActivity extends Activity {
     }
 
     /** 旧的手动合成方式（3.2 原流程，保持不变） */
-    private void showBiliManualPanel() {
+        private void showBiliManualPanel() {
         LinearLayout root = panelRoot("手动合成", "分别选择视频和音频文件");
         LinearLayout card = panelCard(root);
-        card.addView(panelMessage(
-                "和 3.2 一样：先选视频（video.m4s 或 mp4），再选音频（audio.m4s 或 m4a），"
-                        + "用 -c copy 直接合成为 MP4。\n\n"
-                        + "适合缓存目录已经能直接选到文件、或者自己手上有两路文件的情况。"));
+        card.addView(panelMessage("和 3.2 完全一样：先选视频（video.m4s 或 mp4），"
+                + "再选音频（audio.m4s 或 m4a），自动用 -c copy 合成 MP4。\n"
+                + "点「开始选择」会依次弹出两个文件选择框，不需要任何权限。"));
         LinearLayout row = panelRow(card);
         Button bStart = panelButton("开始选择", R.drawable.bg_btn_primary, R.attr.cBtnPrimaryText);
         bStart.setOnClickListener(new View.OnClickListener() {
@@ -2110,20 +3252,7 @@ public class MainActivity extends Activity {
             }
         });
         row.addView(bStart);
-        Button bBack = panelButton("返回", R.drawable.bg_btn_muted, R.attr.cBtnMutedText, FLASH_TEXT);
-        bBack.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                showBiliCache();
-            }
-        });
-        row.addView(bBack);
-        panelBack(root, null, new Runnable() {
-            @Override
-            public void run() {
-                showBiliCache();
-            }
-        });
+        panelBack(root, null, null);
         panelShow(root);
     }
 
@@ -2139,15 +3268,49 @@ public class MainActivity extends Activity {
         int p = dp(5);
         box.setPadding(p, p, p, p);
 
-        ImageView iv = new ImageView(this);
-        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
+        // 封面 +（双开空间时）左下角「双开」角标
+        android.widget.FrameLayout coverBox = new android.widget.FrameLayout(this);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(74));
-        iv.setLayoutParams(ilp);
+        coverBox.setLayoutParams(clp);
+        box.addView(coverBox);
+
+        ImageView iv = new ImageView(this);
+        iv.setLayoutParams(new android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT));
         iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
         iv.setBackgroundResource(R.drawable.bg_cover_round);
         iv.setClipToOutline(true);
-        box.addView(iv);
-        loadBiliCover(iv, it.coverPath);
+        coverBox.addView(iv);
+        loadBiliCoverAny(iv, it);
+
+        if (it.space == 999) {
+            // 双开空间角标：两个重叠圆角方块（系统双开标志的简化画法）+ 999
+            android.widget.LinearLayout badge = new android.widget.LinearLayout(this);
+            badge.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+            badge.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            badge.setBackgroundResource(R.drawable.bg_badge_dual);
+            int bp = dp(3);
+            badge.setPadding(bp, bp / 2, bp, bp / 2);
+            ImageView dualIcon = new ImageView(this);
+            dualIcon.setImageResource(R.drawable.ic_dual_app);
+            dualIcon.setLayoutParams(new android.widget.LinearLayout.LayoutParams(dp(10), dp(10)));
+            badge.addView(dualIcon);
+            android.widget.TextView spaceTv = new android.widget.TextView(this);
+            spaceTv.setText("999");
+            spaceTv.setTextSize(7);
+            spaceTv.setTextColor(0xFFFFFFFF);
+            spaceTv.setPadding(dp(2), 0, 0, 0);
+            badge.addView(spaceTv);
+            android.widget.FrameLayout.LayoutParams blp = new android.widget.FrameLayout.LayoutParams(
+                    android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
+                    android.widget.FrameLayout.LayoutParams.WRAP_CONTENT);
+            blp.gravity = android.view.Gravity.BOTTOM | android.view.Gravity.START;
+            blp.setMargins(dp(4), 0, 0, dp(4));
+            badge.setLayoutParams(blp);
+            coverBox.addView(badge);
+        }
 
         TextView tv = new TextView(this);
         tv.setText(it.title);
@@ -2244,7 +3407,7 @@ public class MainActivity extends Activity {
         iv.setBackgroundResource(R.drawable.bg_cover_round);
         iv.setClipToOutline(true);
         card.addView(iv);
-        loadBiliCover(iv, it.coverPath);
+        loadBiliCoverAny(iv, it);
 
         final TextView info = panelMessage(biliItemInfoText(it, false));
         card.addView(info);
@@ -2266,7 +3429,7 @@ public class MainActivity extends Activity {
             @Override
             public void onClick(View v) {
                 if (!transcodable[0]) {
-                    toast("内置 ffmpeg 未编译 AV1 解码器，这条缓存无法转码，请用 -c 流合并");
+                    toast("当前内置 ffmpeg 没有 AV1 解码器，这条缓存无法转码，请用 -c 流合并");
                     return;
                 }
                 doBiliMergeV3(it, true);
@@ -2302,7 +3465,7 @@ public class MainActivity extends Activity {
                             return;
                         }
                         info.setText(biliItemInfoText(it, true)
-                                + (ok ? "" : "\n\n注意：内置 ffmpeg 未编译 AV1 解码器，"
+                                + (ok ? "" : "\n\n注意：内置 ffmpeg 没有 AV1 解码器，"
                                 + "这条缓存只能用 -c 流合并（AV1 封装进 MP4）。"));
                         if (!ok) {
                             bTrans.setAlpha(0.5f);
@@ -2318,6 +3481,9 @@ public class MainActivity extends Activity {
         StringBuilder b = new StringBuilder();
         if (it.subTitle.length() > 0) {
             b.append(it.subTitle).append('\n');
+        }
+        if (it.space == 999) {
+            b.append("双开空间 · ");
         }
         b.append("大小：").append(human(it.totalSize));
         String q = it.qualityDesc.length() > 0 ? it.qualityDesc : biliQualityName(it.quality);
@@ -2372,6 +3538,34 @@ public class MainActivity extends Activity {
 
     /** 执行合成：copy=流复制；transcode 时转 H.264 */
     private void doBiliMergeV3(final BiliItem it, final boolean transcode) {
+        if (it.direct) {
+            // 直读：m4s 还在 B站 的 Android/data 里，App 读不到，
+            // 交给 shell 端 ffmpeg 直接读、直接写成品，不复制几个 GB 到本地
+            doBiliMergeDirect(it, transcode);
+            return;
+        }
+        if ((it.videoPath == null || !new File(it.videoPath).isFile()) && it.mediaRemote) {
+            toast("正在从 B站缓存拉取视频文件…");
+            setStatus("B站缓存：正在拉取缓存文件…");
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    final boolean ok = ensureLocalMedia(it);
+                    ui.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (ok) {
+                                doBiliMergeV3(it, transcode);
+                            } else {
+                                toast("拉取失败：请检查访问方式，或看控制台日志");
+                                setStatus("B站缓存：拉取缓存文件失败");
+                            }
+                        }
+                    });
+                }
+            }).start();
+            return;
+        }
         if (it.videoPath == null) {
             toast("缓存文件缺失");
             return;
