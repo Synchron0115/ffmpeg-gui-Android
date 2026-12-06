@@ -2382,13 +2382,9 @@ public class MainActivity extends Activity {
                 final boolean shiz = shizukuInstalled();
                 final boolean shizOk = shiz && ShizukuShell.granted();
                 final boolean rootOk = hasRoot();
-                final int resolved;
-                if (cur == BILI_MODE_AUTO) {
-                    resolved = (shizOk && !ShizukuShell.recentlyFailed())
-                            ? BILI_MODE_SHIZUKU : (rootOk ? BILI_MODE_ROOT : BILI_MODE_TRAD);
-                } else {
-                    resolved = cur;
-                }
+                // 「自动」按钮显示的是自动模式实际会用的通道（与当前手动选择无关）
+                final int resolved = (shizOk && !ShizukuShell.recentlyFailed())
+                        ? BILI_MODE_SHIZUKU : (rootOk ? BILI_MODE_ROOT : BILI_MODE_TRAD);
                 ui.post(new Runnable() {
                     @Override
                     public void run() {
