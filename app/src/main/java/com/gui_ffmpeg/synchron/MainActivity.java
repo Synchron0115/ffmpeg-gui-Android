@@ -289,6 +289,15 @@ public class MainActivity extends Activity {
                 }
                 writeBiliTestLog(logPath, b.toString(), true);
             }
+            // 测试辅助：lock = 尝试锁屏（关机键事件）；失败再用 sysfs 挂起
+            if (opt.contains("lock")) {
+                b.append("\n[锁屏]\n");
+                String lr = privExec("input keyevent 223; echo RC=$?; "
+                        + "if [ $? -ne 0 ]; then echo mem > /sys/power/state 2>&1; echo SYS_RC=$?; fi");
+                b.append("input keyevent 223 → ").append(lr == null ? "null"
+                        : lr.trim().replace("\n", " | ")).append('\n');
+                writeBiliTestLog(logPath, b.toString());
+            }
             writeBiliTestLog(logPath, b.toString(), true);
             if (opt.contains("log") && rootOk) {
                 b.append("\n[Shizuku 现场]\n");
