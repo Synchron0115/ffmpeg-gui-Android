@@ -4,7 +4,7 @@
     android:layout_height="match_parent"
     android:orientation="vertical"
     android:background="@drawable/bg_root"
-    android:padding="12dp">
+    android:padding="14dp">
 
     <!-- 顶部标题区 -->
     <LinearLayout
@@ -58,7 +58,7 @@
         android:layout_height="wrap_content"
         android:orientation="vertical"
         android:background="@drawable/bg_card"
-        android:padding="10dp">
+        android:padding="12dp">
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -66,9 +66,14 @@
             android:orientation="horizontal">
 
             <Button
+                android:stateListAnimator="@null"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minHeight="0dp"
+                android:minWidth="0dp"
                 android:id="@+id/btnPick"
                 android:layout_width="0dp"
-                android:layout_height="44dp"
+                android:layout_height="40dp"
                 android:layout_weight="1"
                 android:background="@drawable/bg_btn_primary"
                 android:text="选择文件"
@@ -77,11 +82,16 @@
                 android:textStyle="bold" />
 
             <Button
+                android:stateListAnimator="@null"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minHeight="0dp"
+                android:minWidth="0dp"
                 android:id="@+id/btnPickFolder"
                 android:layout_width="0dp"
-                android:layout_height="44dp"
+                android:layout_height="40dp"
                 android:layout_weight="1"
-                android:layout_marginStart="8dp"
+                android:layout_marginStart="10dp"
                 android:background="@drawable/bg_btn_ghost"
                 android:text="选择文件夹"
                 android:textColor="?attr/cBtnGhostText"
@@ -99,7 +109,7 @@
             android:fontFamily="monospace"
             android:ellipsize="middle"
             android:singleLine="true"
-            android:paddingTop="8dp" />
+            android:paddingTop="12dp" />
     </LinearLayout>
 
     <!-- 单文件工具 -->
@@ -111,8 +121,8 @@
         android:textSize="11sp"
         android:textStyle="bold"
         android:letterSpacing="0.06"
-        android:paddingTop="12dp"
-        android:paddingBottom="6dp" />
+        android:paddingTop="15dp"
+        android:paddingBottom="8dp" />
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -120,9 +130,14 @@
         android:orientation="horizontal">
 
         <Button
+            android:stateListAnimator="@null"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minHeight="0dp"
+            android:minWidth="0dp"
             android:id="@+id/btnInfo"
             android:layout_width="0dp"
-            android:layout_height="42dp"
+            android:layout_height="38dp"
             android:layout_weight="1"
             android:background="@drawable/bg_btn_ghost"
             android:text="属性信息"
@@ -130,22 +145,32 @@
             android:textSize="12sp" />
 
         <Button
+            android:stateListAnimator="@null"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minHeight="0dp"
+            android:minWidth="0dp"
             android:id="@+id/btnAudio"
             android:layout_width="0dp"
-            android:layout_height="42dp"
+            android:layout_height="38dp"
             android:layout_weight="1"
-            android:layout_marginStart="8dp"
+            android:layout_marginStart="10dp"
             android:background="@drawable/bg_btn_ghost"
             android:text="提取音频"
             android:textColor="?attr/cBtnGhostText"
             android:textSize="12sp" />
 
         <Button
+            android:stateListAnimator="@null"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minHeight="0dp"
+            android:minWidth="0dp"
             android:id="@+id/btnCompress"
             android:layout_width="0dp"
-            android:layout_height="42dp"
+            android:layout_height="38dp"
             android:layout_weight="1"
-            android:layout_marginStart="8dp"
+            android:layout_marginStart="10dp"
             android:background="@drawable/bg_btn_ghost"
             android:text="压缩视频"
             android:textColor="?attr/cBtnGhostText"
@@ -156,12 +181,17 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="horizontal"
-        android:paddingTop="8dp">
+        android:paddingTop="12dp">
 
         <Button
+            android:stateListAnimator="@null"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minHeight="0dp"
+            android:minWidth="0dp"
             android:id="@+id/btnGif"
             android:layout_width="0dp"
-            android:layout_height="42dp"
+            android:layout_height="38dp"
             android:layout_weight="1"
             android:background="@drawable/bg_btn_ghost"
             android:text="转GIF"
@@ -169,22 +199,32 @@
             android:textSize="12sp" />
 
         <Button
+            android:stateListAnimator="@null"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minHeight="0dp"
+            android:minWidth="0dp"
             android:id="@+id/btnSnap"
             android:layout_width="0dp"
-            android:layout_height="42dp"
+            android:layout_height="38dp"
             android:layout_weight="1"
-            android:layout_marginStart="8dp"
+            android:layout_marginStart="10dp"
             android:background="@drawable/bg_btn_ghost"
             android:text="截图"
             android:textColor="?attr/cBtnGhostText"
             android:textSize="12sp" />
 
         <Button
+            android:stateListAnimator="@null"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minHeight="0dp"
+            android:minWidth="0dp"
             android:id="@+id/btnTest10"
             android:layout_width="0dp"
-            android:layout_height="42dp"
+            android:layout_height="38dp"
             android:layout_weight="1"
-            android:layout_marginStart="8dp"
+            android:layout_marginStart="10dp"
             android:background="@drawable/bg_btn_ghost"
             android:text="试转10秒"
             android:textColor="?attr/cBtnGhostText"
@@ -200,8 +240,8 @@
         android:textSize="11sp"
         android:textStyle="bold"
         android:letterSpacing="0.06"
-        android:paddingTop="12dp"
-        android:paddingBottom="6dp" />
+        android:paddingTop="15dp"
+        android:paddingBottom="8dp" />
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -209,9 +249,14 @@
         android:orientation="horizontal">
 
         <Button
+            android:stateListAnimator="@null"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minHeight="0dp"
+            android:minWidth="0dp"
             android:id="@+id/btnBili"
             android:layout_width="0dp"
-            android:layout_height="42dp"
+            android:layout_height="38dp"
             android:layout_weight="1"
             android:background="@drawable/bg_btn_ghost"
             android:text="B站合成"
@@ -219,22 +264,32 @@
             android:textSize="12sp" />
 
         <Button
+            android:stateListAnimator="@null"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minHeight="0dp"
+            android:minWidth="0dp"
             android:id="@+id/btnConcat"
             android:layout_width="0dp"
-            android:layout_height="42dp"
+            android:layout_height="38dp"
             android:layout_weight="1"
-            android:layout_marginStart="8dp"
+            android:layout_marginStart="10dp"
             android:background="@drawable/bg_btn_ghost"
             android:text="视频拼接"
             android:textColor="?attr/cBtnGhostText"
             android:textSize="12sp" />
 
         <Button
+            android:stateListAnimator="@null"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minHeight="0dp"
+            android:minWidth="0dp"
             android:id="@+id/btnMusic"
             android:layout_width="0dp"
-            android:layout_height="42dp"
+            android:layout_height="38dp"
             android:layout_weight="1"
-            android:layout_marginStart="8dp"
+            android:layout_marginStart="10dp"
             android:background="@drawable/bg_btn_ghost"
             android:text="加背景音"
             android:textColor="?attr/cBtnGhostText"
@@ -250,8 +305,8 @@
         android:textSize="11sp"
         android:textStyle="bold"
         android:letterSpacing="0.06"
-        android:paddingTop="12dp"
-        android:paddingBottom="6dp" />
+        android:paddingTop="15dp"
+        android:paddingBottom="8dp" />
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -259,9 +314,14 @@
         android:orientation="horizontal">
 
         <Button
+            android:stateListAnimator="@null"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minHeight="0dp"
+            android:minWidth="0dp"
             android:id="@+id/btnBatchMp3"
             android:layout_width="0dp"
-            android:layout_height="42dp"
+            android:layout_height="38dp"
             android:layout_weight="1"
             android:background="@drawable/bg_btn_ghost"
             android:text="批量转MP3"
@@ -269,11 +329,16 @@
             android:textSize="12sp" />
 
         <Button
+            android:stateListAnimator="@null"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minHeight="0dp"
+            android:minWidth="0dp"
             android:id="@+id/btnBatchCompress"
             android:layout_width="0dp"
-            android:layout_height="42dp"
+            android:layout_height="38dp"
             android:layout_weight="1"
-            android:layout_marginStart="8dp"
+            android:layout_marginStart="10dp"
             android:background="@drawable/bg_btn_ghost"
             android:text="批量压缩"
             android:textColor="?attr/cBtnGhostText"
@@ -289,13 +354,13 @@
         android:textSize="11sp"
         android:textStyle="bold"
         android:letterSpacing="0.06"
-        android:paddingTop="12dp"
-        android:paddingBottom="6dp" />
+        android:paddingTop="15dp"
+        android:paddingBottom="8dp" />
 
     <EditText
         android:id="@+id/etExtra"
         android:layout_width="match_parent"
-        android:layout_height="68dp"
+        android:layout_height="62dp"
         android:background="@drawable/bg_edit"
         android:hint="额外参数（可选，如 -ss 00:00:10 -t 30）"
         android:textColor="?attr/cTextMain"
@@ -309,7 +374,7 @@
     <EditText
         android:id="@+id/etFullCmd"
         android:layout_width="match_parent"
-        android:layout_height="68dp"
+        android:layout_height="62dp"
         android:layout_marginTop="8dp"
         android:background="@drawable/bg_edit"
         android:hint="完整命令（可写任意 ffmpeg 命令，如：ffmpeg -i 输入.mp4 -c copy 输出.mp4）"
@@ -325,12 +390,17 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="horizontal"
-        android:paddingTop="10dp">
+        android:paddingTop="12dp">
 
         <Button
+            android:stateListAnimator="@null"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minHeight="0dp"
+            android:minWidth="0dp"
             android:id="@+id/btnRun"
             android:layout_width="0dp"
-            android:layout_height="46dp"
+            android:layout_height="41dp"
             android:layout_weight="1"
             android:background="@drawable/bg_btn_primary"
             android:text="执行"
@@ -339,11 +409,16 @@
             android:textStyle="bold" />
 
         <Button
+            android:stateListAnimator="@null"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minHeight="0dp"
+            android:minWidth="0dp"
             android:id="@+id/btnCancel"
             android:layout_width="0dp"
-            android:layout_height="46dp"
+            android:layout_height="41dp"
             android:layout_weight="1"
-            android:layout_marginStart="8dp"
+            android:layout_marginStart="10dp"
             android:background="@drawable/bg_btn_danger"
             android:text="取消"
             android:textColor="?attr/cBtnDangerText"
@@ -351,11 +426,16 @@
             android:textStyle="bold" />
 
         <Button
+            android:stateListAnimator="@null"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minHeight="0dp"
+            android:minWidth="0dp"
             android:id="@+id/btnClear"
             android:layout_width="0dp"
-            android:layout_height="46dp"
+            android:layout_height="41dp"
             android:layout_weight="1"
-            android:layout_marginStart="8dp"
+            android:layout_marginStart="10dp"
             android:background="@drawable/bg_btn_muted"
             android:text="更多"
             android:textColor="?attr/cBtnMutedText"
@@ -369,7 +449,7 @@
         android:text="状态：正在准备…"
         android:textColor="?attr/cStatus"
         android:textSize="11sp"
-        android:paddingTop="10dp"
+        android:paddingTop="12dp"
         android:paddingBottom="4dp" />
 
     <FrameLayout
@@ -417,12 +497,17 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="horizontal"
-        android:paddingTop="10dp">
+        android:paddingTop="12dp">
 
         <Button
+            android:stateListAnimator="@null"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minHeight="0dp"
+            android:minWidth="0dp"
             android:id="@+id/btnOpenFolder"
             android:layout_width="0dp"
-            android:layout_height="42dp"
+            android:layout_height="38dp"
             android:layout_weight="1"
             android:background="@drawable/bg_btn_ghost"
             android:text="打开输出文件夹"
@@ -431,11 +516,16 @@
             android:textStyle="bold" />
 
         <Button
+            android:stateListAnimator="@null"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minHeight="0dp"
+            android:minWidth="0dp"
             android:id="@+id/btnHelp"
             android:layout_width="0dp"
-            android:layout_height="42dp"
+            android:layout_height="38dp"
             android:layout_weight="1"
-            android:layout_marginStart="8dp"
+            android:layout_marginStart="10dp"
             android:background="@drawable/bg_btn_ghost"
             android:text="ffmpeg指令集大全"
             android:textColor="?attr/cBtnGhostText"

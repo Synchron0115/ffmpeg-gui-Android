@@ -91,6 +91,8 @@ public class MdActivity extends Activity {
         t = t.replaceAll("`([^`]+)`", "<code>$1</code>");
         t = t.replaceAll("\\[([^\\]]+)\\]\\((https?://[^)\\s]+|mailto:[^)\\s]+)\\)",
                 "<a href=\"$2\">$1</a>");
+        // 相对路径链接（如 [LICENSE](LICENSE)）降级为纯文本，避免露出括号语法
+        t = t.replaceAll("\\[([^\\]]+)\\]\\([^)]*\\)", "$1");
         t = t.replaceAll("\\*\\*(.+?)\\*\\*", "<b>$1</b>");
         t = t.replaceAll("(?<![\\w\"=>])(https?://[^\\s<>\"，。；）)]+)",
                 "<a href=\"$1\">$1</a>");
@@ -257,8 +259,8 @@ public class MdActivity extends Activity {
                 list.add(inline(t.substring(t.indexOf(' ') + 1)));
                 continue;
             }
-            // 普通段落：连续行合并
-            para.add(t);
+            // 普通段落：连续行合并（先做行内渲染，flushPara 直接拼接）
+            para.add(inline(t));
         }
         flushPara(h, para);
         flushList(h, list, ordered);

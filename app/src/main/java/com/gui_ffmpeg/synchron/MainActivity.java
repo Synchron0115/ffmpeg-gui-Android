@@ -1855,26 +1855,121 @@ public class MainActivity extends Activity {
         return b.toString();
     }
 
-    /** 直接反馈：把调试包作为邮件附件发出（正文带设备信息与问题描述） */
-    private void sendFeedbackEmail(File zip, String issue) {
-        try {
-            Intent i = new Intent(Intent.ACTION_SEND);
-            i.setType("application/zip");
-            i.putExtra(Intent.EXTRA_EMAIL, new String[]{FEEDBACK_EMAIL});
-            i.putExtra(Intent.EXTRA_SUBJECT,
-                    "[FFmpeg GUI v" + appVersion() + "] 问题反馈 · " + android.os.Build.MODEL);
-            i.putExtra(Intent.EXTRA_TEXT, buildFeedbackBody(issue, zip == null ? null : zip.getName()));
-            if (zip != null && zip.exists()) {
-                Uri u = shareUri(zip);
-                if (u != null) {
-                    i.putExtra(Intent.EXTRA_STREAM, u);
-                    i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+    /** 直接反馈：确认收件人/附件后，选择邮件发送方式（邮箱应用对 Intent 的支持不同） */
+    private void sendFeedbackEmail(final File zip, final String issue) {
+        String subject = "[FFmpeg GUI v" + appVersion() + "] 问题反馈 · " + android.os.Build.MODEL;
+        String summary = "收件人：" + FEEDBACK_EMAIL
+                + "\n主题：" + subject
+                + (zip != null ? "\n附件：" + zip.getName() : "");
+        new AlertDialog.Builder(this)
+                .setTitle("直接反馈")
+                .setMessage(summary + "\n\n实测邮箱应用（网易邮箱大师）只能自动填好其中一项：\n"
+                        + "· 带附件：收件人需手动粘贴（已复制到剪贴板）\n"
+                        + "· 自动填收件人：附件需手动添加（路径已复制）")
+                .setPositiveButton("带附件发送", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int w) {
+                        sendFeedbackWithAttachment(zip, issue);
+                    }
+                })
+                .setNeutralButton("自动填收件人", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int w) {
+                        sendFeedbackMailto(zip, issue);
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    /** 方式一：带附件（收件人手动粘贴，已复制到剪贴板） */
+    private void sendFeedbackWithAttachment(File zip, String issue) {
+        String subject = "[FFmpeg GUI v" + appVersion() + "] 问题反馈 · " + android.os.Build.MODEL;
+        String body = buildFeedbackBody(issue, zip == null ? null : zip.getName());
+        Uri stream = (zip != null && zip.exists()) ? shareUri(zip) : null;
+        Intent mail = new Intent(Intent.ACTION_SEND);
+        mail.setType("*/*");
+        mail.putExtra(Intent.EXTRA_EMAIL, new String[]{FEEDBACK_EMAIL});
+        mail.putExtra(Intent.EXTRA_SUBJECT, subject);
+        mail.putExtra(Intent.EXTRA_TEXT, body);
+        if (stream != null) {
+            mail.putExtra(Intent.EXTRA_STREAM, stream);
+            mail.setClipData(ClipData.newRawUri("", stream));
+            mail.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        }
+        String mailPkg = findMailPackage();
+        if (mailPkg != null) {
+            Intent direct = new Intent(mail);
+            direct.setPackage(mailPkg);
+            if (direct.resolveActivity(getPackageManager()) != null) {
+                try {
+                    copyToClipboard(FEEDBACK_EMAIL);
+                    startActivity(direct);
+                    toast("已打开邮件（含附件）；收件人已复制：粘贴到收件人栏即可");
+                    return;
+                } catch (Exception ignored) {
                 }
             }
-            startActivity(Intent.createChooser(i, "选择邮件应用发送反馈"));
-        } catch (Exception e) {
-            toast("无法打开邮件应用，请手动发送到 " + FEEDBACK_EMAIL);
+        }
+        try {
             copyToClipboard(FEEDBACK_EMAIL);
+            startActivity(Intent.createChooser(mail, "选择邮件应用发送反馈"));
+            toast("收件人已复制：" + FEEDBACK_EMAIL);
+        } catch (Exception e) {
+            openEmail(subject, body);
+        }
+    }
+
+    /** 方式二：自动填收件人/主题/正文（附件需手动添加，路径已复制到剪贴板） */
+    private void sendFeedbackMailto(File zip, String issue) {
+        String subject = "[FFmpeg GUI v" + appVersion() + "] 问题反馈 · " + android.os.Build.MODEL;
+        String body = buildFeedbackBody(issue, zip == null ? null : zip.getName());
+        Uri stream = (zip != null && zip.exists()) ? shareUri(zip) : null;
+        try {
+            String uri = "mailto:" + FEEDBACK_EMAIL
+                    + "?subject=" + Uri.encode(subject)
+                    + "&body=" + Uri.encode(body);
+            Intent sendTo = new Intent(Intent.ACTION_SENDTO, Uri.parse(uri));
+            if (stream != null) {
+                sendTo.putExtra(Intent.EXTRA_STREAM, stream);
+                sendTo.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            }
+            String mailPkg = findMailPackage();
+            if (mailPkg != null) {
+                sendTo.setPackage(mailPkg);
+            }
+            startActivity(sendTo);
+            if (zip != null) {
+                copyToClipboard(zip.getAbsolutePath());
+            }
+            toast("收件人已填好；调试包路径已复制，如缺少附件请手动添加");
+        } catch (Exception e) {
+            openEmail(subject, body);
+        }
+    }
+
+    /** 找出设备上的邮件应用包名（支持 mailto 的），优先名称含 mail 的 */
+    private String findMailPackage() {
+        try {
+            Intent probe = new Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:"));
+            List<android.content.pm.ResolveInfo> list = getPackageManager()
+                    .queryIntentActivities(probe, PackageManager.MATCH_DEFAULT_ONLY);
+            String first = null;
+            for (android.content.pm.ResolveInfo ri : list) {
+                String p = ri.activityInfo.packageName;
+                if (p == null) {
+                    continue;
+                }
+                if (first == null) {
+                    first = p;
+                }
+                if (p.toLowerCase(Locale.US).contains("mail")) {
+                    return p;
+                }
+            }
+            return first;
+        } catch (Exception e) {
+            return null;
         }
     }
 
