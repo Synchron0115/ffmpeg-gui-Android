@@ -10,8 +10,8 @@ android {
         applicationId "com.gui_ffmpeg.synchron"
         minSdk 24
         targetSdk 28
-        versionCode 32
-        versionName "3.2"
+        versionCode 33
+        versionName "3.3"
     }
 
     buildTypes {

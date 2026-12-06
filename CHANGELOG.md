@@ -9,6 +9,51 @@
 
 ---
 
+## [v3.3] - 2026-12-06
+
+### 新增
+- **B站缓存浏览与合成**：首页「B站合成」改为「B站缓存」，点开后直接读 `entry.json` 的 `title`
+  与同目录 `cover.jpg`，用双栏分页卡片（每页 6 个、封面圆角、点按 0.2s 缩放动效）展示缓存；
+  点卡片进入预览页，显示封面、标题、大小、清晰度、时长与位置，再选择合成方式：
+  - **-c 流合并**：只复制轨道，几秒完成，画面无损；源是 AV1/HEVC 时部分老播放器打不开
+  - **转 H.264**：重编码，耗时约视频时长的 1/3～1 倍，兼容性最好，画质略有损失、体积可能变大
+  预览页会后台探测编码：内置 ffmpeg 未编译 AV1 解码器，遇到 AV1 缓存会禁用转码按钮并说明原因。
+- **B站缓存的五种访问方式**（可随时切换，设置持久化；模式页会显示本机各方式是否可用）：
+  - **自动**：Shizuku → root → 传统 依次尝试（默认）
+  - **Shizuku**：无 root 也能用。借 Shizuku 以 shell 身份读缓存，首次弹一次授权框；
+    未装 Shizuku 时安全回退传统方式，不影响启动
+  - **root**：`su` 直接把原始缓存导入到可读位置（首次弹 root 授权）
+  - **adb**：App 内直接完成**无线调试**（配对 + 连接 + 执行命令），不需要电脑、不需要 root；
+    也保留「电脑拉起」：给出一条 `adb shell` 命令，在电脑上执行一次即可导入
+    （实现：源码引入 libadb-android 并去掉 BouncyCastle，配对用 spake2-java；增量约 78KB）
+  - **传统**：手动复制到 `Download/ffmpeg-gui/bili-cache`，**纯净环境（无 root / 无 Shizuku / 无电脑）下的基线方式**
+  3.2 的「手动选 video.m4s / audio.m4s」流程完整保留，入口在列表页「手动选文件」。
+- 首页按钮文案「B站合成」→「B站缓存」。
+
+### 修复（开发期实机反馈）
+- **启动即闪退**：v3.3 开发版首次安装后打开就退出。原因是打包了 Shizuku 的 `ShizukuProvider`，
+  它默认会做 **Sui 自动初始化**：`Sui.requestBinder()` 里反射 `android.os.ServiceManager` 的那几行
+  不在该方法的 try 范围内，而本项目 `targetSdk=28` 恰好落在隐藏 API 限制范围内，
+  ValueError/反射异常一旦抛出就会让 `ContentProvider.onCreate` 失败，进程起不来。
+  修复：新增 `App`（自定义 Application），在 `onCreate` 里先调
+  `ShizukuProvider.disableAutomaticSuiInitialization()`（该 API 就是给第三方 App 关掉 Sui 初始化用的），
+  再安装全局崩溃捕获——把未捕获异常堆栈写到 `Download/ffmpeg-gui/Log/crash_<时间戳>.log`，
+  便于没有 logcat 权限时定位问题。
+
+### 说明
+- **为什么需要额外方式**：Android 11 起系统对其他应用的 `Android/data` 做了硬性隐藏——
+  普通应用直接读被拒、文件选择器里连 `Android` 下的 `data` 都不显示、
+  「所有文件访问权限」（MANAGE_EXTERNAL_STORAGE）也不包含其他应用的 `Android/data`。
+  本机 Android 16 实测同样如此，因此改为「App 内浏览 + 某种导入方式」的组合。
+- hook（LSPosed 注入）方案经评估砍掉：进程内 hook 无法绕过 FUSE 层限制（限制在内核/FUSE 层，不在 Java 层），
+  跨进程注入 B站必须 root 或框架；即便装了 LSPosed，配套模块也要额外框架 + 重启，且随 B站更新易失效。
+  无 root 的自动需求改用 Shizuku 方案补齐（等价于用户授权的 adb 调试通道，不使用 root、不利用漏洞）。
+- Shizuku 依赖以 Apache-2.0 引入官方 `api`/`provider`（约 32KB，纯 Java 无 Kotlin），
+  版权与许可声明已加入 `THIRD-PARTY-NOTICES.md` 与 APK 内的「开源许可与第三方声明」。
+
+### 变更
+- 版本号 3.3（versionCode 33）；构建新增 `libs/`（Shizuku API/Provider）与手写 Binder 接口 `IBiliShell`。
+
 ## [v3.2] - 2026-12-06
 
 ### 新增

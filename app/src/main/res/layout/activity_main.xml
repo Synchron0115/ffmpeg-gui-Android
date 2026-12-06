@@ -47,7 +47,7 @@
             android:paddingTop="4dp"
             android:paddingBottom="4dp"
             android:id="@+id/tvVersion"
-            android:text="v3.2"
+            android:text="v3.3"
             android:textColor="?attr/cChipText"
             android:textSize="11sp"
             android:textStyle="bold" />
@@ -260,7 +260,7 @@
             android:layout_height="38dp"
             android:layout_weight="1"
             android:background="@drawable/bg_btn_ghost"
-            android:text="B站合成"
+            android:text="B站缓存"
             android:textColor="?attr/cBtnGhostText"
             android:textSize="12sp" />
 

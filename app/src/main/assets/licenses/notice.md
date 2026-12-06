@@ -15,6 +15,10 @@
 | zlib | 与 FFmpeg 9.1 配套 | Zlib | 压缩支持 | https://zlib.net/ |
 | Mbed TLS | 与 FFmpeg 9.1 配套 | Apache-2.0 | TLS（https 协议支持） | https://www.trustedfirmware.org/projects/mbed-tls/ |
 | musl libc | 与 FFmpeg 9.1 配套 | MIT | 静态 C 运行库 | https://musl.libc.org/ |
+| Shizuku API / Provider | 13.1.5 | Apache-2.0 | 无 root 时以 shell 身份读取 B站缓存（可选，未安装不影响使用） | https://github.com/RikkaApps/Shizuku |
+| libadb-android（源码引入，已去 BouncyCastle 依赖） | 3.1.1 | GPL-3.0-or-later 或 Apache-2.0 | App 内无线调试：adb 协议、认证与配对 | https://github.com/MuntashirAkon/libadb-android |
+| spake2-java（源码引入） | 2.2.1 | LGPL-3.0 | 无线调试配对用的 SPAKE2（与 BoringSSL 兼容） | https://github.com/muntashirakon/spake2-java |
+| AndroidX annotation | 编译期注解 | Apache-2.0 | 仅编译期使用，不随 APK 分发 | https://developer.android.com/jetpack |
 | AndroidX / 系统组件 | 平台提供 | 各自许可证 | 系统 API 调用 | — |
 
 App 自身的 Java 源码（`app/src/main/java/com/gui_ffmpeg/synchron/`）、布局与图标资源

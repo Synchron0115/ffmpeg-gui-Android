@@ -1,14 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    android:versionCode="32"
-    android:versionName="3.2">
+    android:versionCode="33"
+    android:versionName="3.3">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Shizuku：无 root 时以 shell 身份读取 B站缓存（没有装 Shizuku 也不影响使用） -->
+    <uses-permission android:name="moe.shizuku.manager.permission.API_V23" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
 
     <application
+        android:name=".App"
         android:allowBackup="false"
         android:label="FFmpeg GUI"
         android:icon="@mipmap/ic_launcher"
@@ -16,6 +19,21 @@
         android:requestLegacyExternalStorage="true"
         android:supportsRtl="true"
         android:theme="@style/AppTheme">
+        <!-- Shizuku 跨进程 binder 传输 -->
+        <meta-data
+            android:name="moe.shizuku.client.V3_SUPPORT"
+            android:value="true" />
+        <provider
+            android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="com.gui_ffmpeg.synchron.shizuku"
+            android:multiprocess="false"
+            android:enabled="true"
+            android:exported="true"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+        <!-- 由 Shizuku 以 shell 身份拉起的 user service -->
+        <service
+            android:name=".BiliShellService"
+            android:exported="false" />
         <provider
             android:name=".ShareProvider"
             android:authorities="com.gui_ffmpeg.synchron.files"
