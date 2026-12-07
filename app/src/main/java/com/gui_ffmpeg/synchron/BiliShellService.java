@@ -10,7 +10,9 @@ import java.io.InputStreamReader;
 /**
  * Shizuku user service：由 Shizuku 以 shell 身份拉起，
  * 因此能读取其他应用的 Android/data（普通 App 进程读不到）。
- * 只做一件事：执行一条 shell 命令并返回输出（stderr 合并，末尾带 __RC__=退出码）。
+ * 只做一件事：执行一条 shell 命令并返回输出（stderr 合并）。
+ * 注意：成功时输出必须是「干净」的 stdout —— 封面走 base64 直接解码，
+ * 之前这里追加的 __RC__=标记会让解码失败（Shizuku 通道读不到封面的根因）。
  */
 public class BiliShellService extends Service {
 
@@ -40,10 +42,13 @@ public class BiliShellService extends Service {
                 } catch (Exception ignored) {
                 }
                 int rc = p.waitFor();
-                sb.append("__RC__=").append(rc).append('\n');
+                // 成功时保持输出干净；只有失败才追加一行诊断，避免污染 base64 等原始数据
+                if (rc != 0) {
+                    sb.append("EXIT=").append(rc).append('\n');
+                }
             } catch (Throwable e) {
                 sb.append("ERR ").append(e).append('\n');
-                sb.append("__RC__=-1\n");
+                sb.append("EXIT=-1\n");
             } finally {
                 if (p != null) {
                     try {

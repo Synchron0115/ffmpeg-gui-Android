@@ -236,8 +236,14 @@ public final class ShizukuShell {
             }
             int rc = rp.waitFor();
             String out = new String(bos.toByteArray(), "UTF-8");
-            lastError = "";
-            return out + "\n__RC__=" + rc;
+            // 不往 stdout 里追加标记：输出要保持「干净」（封面 base64 直接解码，多一个标记就会解码失败）。
+            // 退出码只在失败时记到 lastError，供「通道自检」显示。
+            if (rc != 0) {
+                lastError = "命令退出码 " + rc;
+            } else {
+                lastError = "";
+            }
+            return out;
         } catch (Throwable t) {
             lastError = "newProcess 失败: " + t;
             return null;

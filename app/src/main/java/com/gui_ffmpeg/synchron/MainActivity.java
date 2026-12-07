@@ -251,6 +251,16 @@ public class MainActivity extends Activity {
             writeBiliTestLog(logPath, b.toString(), true);
             String rid = execSu("id");
             b.append("root exec(id) → ").append(rid == null ? "null" : rid.trim().replace("\n", " | ")).append('\n');
+            // 测试辅助：clearcovers = 清空封面缓存，用来验证「换通道后能重新拉到封面」（正常使用不会触发）
+            if (opt.contains("clearcovers")) {
+                b.append("\n[封面缓存]\n");
+                File coverDir = new File(getCacheDir(), "bili-cover");
+                File[] fs0 = coverDir.listFiles();
+                int before = fs0 == null ? 0 : fs0.length;
+                int del = deleteTree(coverDir);
+                b.append("清空 bili-cover：原有 ").append(before).append(" 个文件，删除 ").append(del).append('\n');
+                writeBiliTestLog(logPath, b.toString(), true);
+            }
             // 测试辅助：fake999 在双开空间造一条假缓存（验证「双开」角标），clean999 清掉并恢复自动模式
             if (opt.contains("fake999") || opt.contains("clean999")) {
                 b.append("\n[测试]\n");
@@ -520,6 +530,26 @@ public class MainActivity extends Activity {
 
     private void writeBiliTestLog(String path, String text) {
         writeBiliTestLog(path, text, false);
+    }
+
+    /** 递归删除文件/目录，返回删除的项数（自检清封面缓存用） */
+    private int deleteTree(File f) {
+        if (f == null || !f.exists()) {
+            return 0;
+        }
+        int n = 0;
+        if (f.isDirectory()) {
+            File[] fs = f.listFiles();
+            if (fs != null) {
+                for (File c : fs) {
+                    n += deleteTree(c);
+                }
+            }
+        }
+        if (f.delete()) {
+            n++;
+        }
+        return n;
     }
 
     /** flush=true 时只覆盖写、不打控制台；中途落盘用 */
@@ -1880,8 +1910,14 @@ public class MainActivity extends Activity {
         return -1;
     }
 
+    /** hasRoot 结果缓存：刷新列表时逐张封面回落 root 用，避免每次都起 su（-1 未检测 0 否 1 是） */
+    private int rootCache = -1;
+
     /** 当前设备上 su 是否可用（root 模式的前提）；最多等 6 秒，避免卡住 */
     private boolean hasRoot() {
+        if (rootCache >= 0) {
+            return rootCache == 1;
+        }
         Process p = null;
         try {
             p = Runtime.getRuntime().exec(new String[]{"su", "-c", "id"});
@@ -1904,8 +1940,10 @@ public class MainActivity extends Activity {
             reader.start();
             int code = waitProcess(p, 6000);
             reader.join(500);
-            return code == 0 && sb.toString().contains("uid=0");
+            rootCache = (code == 0 && sb.toString().contains("uid=0")) ? 1 : 0;
+            return rootCache == 1;
         } catch (Exception e) {
+            rootCache = 0;
             return false;
         } finally {
             if (p != null) {
@@ -2575,7 +2613,7 @@ public class MainActivity extends Activity {
         s.append("if [ -f \"$d/video.m4s\" ]; then sz=$(wc -c < \"$d/video.m4s\"); az=0; ");
         s.append("[ -f \"$d/audio.m4s\" ] && az=$(wc -c < \"$d/audio.m4s\"); ");
         s.append("echo \"Q|$d|$sz|$az\"; fi; ");
-        s.append("[ -f \"$d/cover.jpg\" ] && echo \"C|$d/cover.jpg\"; echo \"==Z\"; }; ");
+        s.append("for cp in \"$d/cover.jpg\" \"$d/../cover.jpg\"; do [ -f \"$cp\" ] && { echo \"C|$cp\"; break; }; done; echo \"==Z\"; }; ");
         s.append("n=0; for a in \"$R\"/*; do [ -d \"$a\" ] || continue; ");
         s.append("if [ -f \"$a/entry.json\" ]; then n=$((n+1)); emit \"$a\"; else ");
         s.append("for b in \"$a\"/*; do [ -d \"$b\" ] || continue; ");
@@ -2873,14 +2911,7 @@ public class MainActivity extends Activity {
         new Thread(new Runnable() {
             @Override
             public void run() {
-                byte[] bytes = null;
-                try {
-                    String b64 = privExec("base64 '" + shq(remote) + "' 2>/dev/null");
-                    if (b64 != null && b64.trim().length() > 0) {
-                        bytes = android.util.Base64.decode(b64.trim(), android.util.Base64.DEFAULT);
-                    }
-                } catch (Throwable ignored) {
-                }
+                byte[] bytes = fetchCoverBytes(remote);
                 if (bytes == null || bytes.length == 0) {
                     return;
                 }
@@ -2906,6 +2937,81 @@ public class MainActivity extends Activity {
                 });
             }
         }).start();
+    }
+
+    /**
+     * 通过特权通道把 cover.jpg 读成字节。
+     * 输出用 `tr -d '\n'` 压成一行（避免被服务端按行数截断），且不再依赖任何尾部标记；
+     * 当前通道失败而本机有 root 时，自动用 root 再读一次（Shizuku SELinux 限制的兜底）。
+     */
+    private byte[] fetchCoverBytes(String remote) {
+        final int used = biliActive;
+        String b64 = privExec("base64 '" + shq(remote) + "' 2>/dev/null | tr -d '\\n'");
+        byte[] bytes = decodeCoverB64(b64);
+        if (bytes == null && used != BILI_MODE_ROOT && hasRoot()) {
+            byte[] again = decodeCoverB64(
+                    execSu("base64 '" + shq(remote) + "' 2>/dev/null | tr -d '\\n'"));
+            if (again != null) {
+                logDebug("封面：" + BILI_MODE_NAMES[used] + " 通道读取失败，已回落 root 读取成功");
+                return again;
+            }
+        }
+        if (bytes == null) {
+            logDebug("封面读取失败（" + BILI_MODE_NAMES[used] + "）：" + remote
+                    + " b64=" + (b64 == null ? "null" : String.valueOf(b64.trim().length())));
+        }
+        return bytes;
+    }
+
+    /** base64 文本 → JPEG 字节；兼容旧版 Shizuku 服务尾部残留的 __RC__= 标记 */
+    private byte[] decodeCoverB64(String b64) {
+        if (b64 == null) {
+            return null;
+        }
+        String s = b64.trim();
+        int cut = s.indexOf("__RC__=");
+        if (cut >= 0) {
+            s = s.substring(0, cut).trim();
+        }
+        if (s.length() == 0) {
+            return null;
+        }
+        try {
+            byte[] bytes = android.util.Base64.decode(s, android.util.Base64.DEFAULT);
+            if (bytes == null || bytes.length < 4) {
+                return null;
+            }
+            // 必须是 JPEG（FF D8 开头），防止通道返回错误文本被当成图片缓存
+            if ((bytes[0] & 0xFF) != 0xFF || (bytes[1] & 0xFF) != 0xD8) {
+                return null;
+            }
+            return bytes;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** 「通道自检」里显示封面读取结果：找到的路径 + base64 长度 + 解码出的字节 */
+    private String describeCoverProbe(String out) {
+        if (out == null) {
+            return "通道不可用";
+        }
+        String s = out;
+        String path = "";
+        int fi = s.indexOf("F=");
+        if (fi >= 0) {
+            int e = s.indexOf('\n', fi);
+            path = e < 0 ? s.substring(fi + 2) : s.substring(fi + 2, e).trim();
+            s = e < 0 ? "" : s.substring(e + 1);
+        }
+        byte[] jpg = decodeCoverB64(s);
+        if (path.length() == 0) {
+            return "没找到 cover.jpg";
+        }
+        if (jpg == null) {
+            return path + "\n  解码失败（b64=" + s.trim().length() + "）";
+        }
+        return path + "\n  b64=" + s.trim().length() + " → " + jpg.length + " 字节 JPEG=是";
     }
 
     /** 直读条目：从 m4s 头部读编码标签（av01/hvc1/avc1/vp09） */
@@ -3112,6 +3218,14 @@ public class MainActivity extends Activity {
                 } catch (Throwable t) {
                     b.append("未连接（").append(t.getClass().getSimpleName()).append("）");
                 }
+                b.append("\n\n【封面读取】");
+                // 各通道各取第一张 cover.jpg，看 base64 能否解码回 JPEG（封面读不到的现场诊断）
+                String coverCmd = "f=$(find /storage/emulated/0/Android/data/tv.danmaku.bili/download "
+                        + "/storage/emulated/999/Android/data/tv.danmaku.bili/download "
+                        + "-name cover.jpg 2>/dev/null | head -1); "
+                        + "echo \"F=$f\"; [ -n \"$f\" ] && base64 \"$f\" 2>/dev/null | tr -d '\\n'";
+                b.append("\nShizuku → ").append(describeCoverProbe(ShizukuShell.exec(coverCmd)));
+                b.append("\nroot → ").append(describeCoverProbe(execSu(coverCmd)));
                 b.append("\n\n【当前实际方式】").append(BILI_MODE_NAMES[biliActive]);
                 final String text = b.toString();
                 ui.post(new Runnable() {
@@ -3304,7 +3418,8 @@ public class MainActivity extends Activity {
                 "共 " + items.size() + " 个缓存"
                         + (c999 > 0 ? "（双开 " + c999 + "）" : "")
                         + " · 第 " + (cur + 1) + "/" + pages + " 页");
-        // 卡片区固定高度 + 可滚动：一页 6 个卡片不会把面板撑出屏幕
+        // 卡片区：先给一个初值，布局完成后按「一整页」的实际内容高度加高，6 个卡片不用滚动就能看全；
+        // 只有内容真的超过屏幕可用高度（超大字号等）才保留滚动
         ScrollView sv = new ScrollView(this);
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(330));
@@ -3331,6 +3446,31 @@ public class MainActivity extends Activity {
         if (row != null && (to - from) % 2 == 1) {
             row.addView(panelSpacer());
         }
+
+        // 布局完成后把卡片区加高到「一整页」的内容高度：一页 6 个卡片完整显示，不需要滚动
+        final ScrollView svRef = sv;
+        final LinearLayout cardRef = card;
+        card.post(new Runnable() {
+            @Override
+            public void run() {
+                int maxH = (int) (getResources().getDisplayMetrics().heightPixels * 0.62f);
+                int h = cardRef.getHeight();
+                if (h <= 0) {
+                    return;
+                }
+                if (h < dp(240)) {
+                    h = dp(240);
+                }
+                if (h > maxH) {
+                    h = maxH;
+                }
+                android.view.ViewGroup.LayoutParams lp = svRef.getLayoutParams();
+                if (lp != null && lp.height != h) {
+                    lp.height = h;
+                    svRef.setLayoutParams(lp);
+                }
+            }
+        });
 
         // 分页条（放在滚动区外，不用翻到底也能点）
         LinearLayout footer = panelCard(root);
