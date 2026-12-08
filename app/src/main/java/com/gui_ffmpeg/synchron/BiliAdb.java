@@ -73,18 +73,13 @@ public final class BiliAdb extends AbsAdbConnectionManager {
         return mDeviceName;
     }
 
-    /** 配对（与手机「无线调试 → 使用配对码配对设备」配合） */
+    /** 配对（与手机「无线调试 → 使用配对码配对设备」配合）；必须走父类实现，否则递归爆栈 */
     public boolean pair(int pairingPort, String pairingCode) {
         try {
-            return pairWithResult(pairingPort, pairingCode);
-        } catch (Exception e) {
+            return super.pair(pairingPort, pairingCode);
+        } catch (Throwable e) {
             return false;
         }
-    }
-
-    private boolean pairWithResult(int port, String code) throws Exception {
-        pair(port, code);
-        return true;
     }
 
     /**
@@ -99,17 +94,39 @@ public final class BiliAdb extends AbsAdbConnectionManager {
         }
     }
 
-    /** 执行一条 shell 命令并返回输出（走 adb 的 shell: 服务） */
+    /** 执行一条 shell 命令并返回输出（走 adb 的 shell: 服务），默认 60 秒超时 */
     public String exec(String cmd) {
+        return exec(cmd, 60000);
+    }
+
+    /** 执行 shell 命令；超时后强制关闭流，避免界面卡死 */
+    public String exec(final String cmd, final long timeoutMs) {
         AdbStream stream = null;
         try {
             stream = openStream("shell:" + cmd);
+            final AdbStream sref = stream;
+            Thread watchdog = new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        Thread.sleep(Math.max(1000, timeoutMs));
+                        try {
+                            sref.close();
+                        } catch (Exception ignored) {
+                        }
+                    } catch (InterruptedException ignored) {
+                    }
+                }
+            });
+            watchdog.setDaemon(true);
+            watchdog.start();
             java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
             byte[] buf = new byte[4096];
             int n;
             while ((n = stream.read(buf, 0, buf.length)) > 0) {
                 bos.write(buf, 0, n);
             }
+            watchdog.interrupt();
             return new String(bos.toByteArray(), "UTF-8");
         } catch (Exception e) {
             return null;

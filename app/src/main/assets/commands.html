@@ -340,7 +340,7 @@ function missingInput(cmd) {
   var m = cmd.match(/-i\s+("?)([^"\s]+)\1/);
   if (m) {
     var f = m[2];
-    if (f.charAt(0) !== "/" && f.indexOf("$") < 0) {
+    if (f.charAt(0) !== "/" && f.charAt(0) !== "'" && f.indexOf("$") < 0) {
       return "命令里的 " + f + " 是相对文件名，请先点「选文件」换成实际路径";
     }
   }

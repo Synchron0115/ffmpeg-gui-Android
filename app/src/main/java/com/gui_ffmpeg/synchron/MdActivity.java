@@ -82,7 +82,12 @@ public class MdActivity extends Activity {
     }
 
     private static String escapeHtml(String s) {
-        return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+        return s.replace("&", "&amp;")
+                .replace("<", "&lt;")
+                .replace(">", "&gt;")
+                // 安全：链接会拼进 href="..."，引号必须转义，否则可跳出属性注入标签
+                .replace("\"", "&quot;")
+                .replace("'", "&#39;");
     }
 
     /** 行内元素：行内代码 → 链接 → 粗体 → 裸链接 */

@@ -58,11 +58,65 @@ public class MainActivity extends Activity {
 
     /* ---------- 常量 ---------- */
     private static final String OUT_DIR = "/sdcard/Download/ffmpeg-gui";
-    private static final String INFO_DIR = OUT_DIR + "/属性信息";
-    private static final String LOG_DIR = OUT_DIR + "/Log";
+    /**
+     * App 专属数据目录。Android 11+ 不允许用硬编码路径创建
+     * /sdcard/Android/data/<pkg>，必须通过 getExternalFilesDir() 拿，拿不到再退回私有目录。
+     * 所有日志/自检/调试数据都放这里，并且每次都主动 mkdirs，不依赖目录已存在。
+     */
+    private String extFilesDir() {
+        File d = getExternalFilesDir(null);
+        File base = d != null ? d : getFilesDir();
+        File f = new File(base, "ffg-data");
+        if (!f.isDirectory()) {
+            f.mkdirs();
+        }
+        return f.getAbsolutePath();
+    }
+
+    private String logDir() {
+        File d = new File(extFilesDir(), "log");
+        if (!d.isDirectory()) {
+            d.mkdirs();
+        }
+        return d.getAbsolutePath();
+    }
+
+    private String infoDir() {
+        File d = new File(logDir(), "info");
+        if (!d.isDirectory()) {
+            d.mkdirs();
+        }
+        return d.getAbsolutePath();
+    }
+
+    private String sharedBinPath() {
+        File d = new File(extFilesDir(), "bin");
+        if (!d.isDirectory()) {
+            d.mkdirs();
+        }
+        return new File(d, "ffmpeg").getAbsolutePath();
+    }
+
+    /** 启动时确保数据目录齐全（缺了就建，绝不报错） */
+    private void ensureDataDirs() {
+        try {
+            extFilesDir();
+            logDir();
+            infoDir();
+            sharedBinPath();
+            File upd = new File(extFilesDir(), "update");
+            if (!upd.isDirectory()) {
+                upd.mkdirs();
+            }
+            new File(OUT_DIR).mkdirs();
+        } catch (Throwable ignored) {
+        }
+    }
     private static final int REQ_FILE = 100;
     private static final int REQ_TREE = 101;
     private static final int REQ_MULTI = 102;
+    /** content:// 复制到私有缓存的上限：防止恶意 provider 无限写爆存储（正常 4K 视频远小于此值） */
+    private static final long MAX_COPY_BYTES = 8L * 1024 * 1024 * 1024;
     /** 打开「开源许可」页，返回后要重新停在「关于」 */
     private static final int REQ_OSS = 401;
 
@@ -146,7 +200,7 @@ public class MainActivity extends Activity {
     /** 自检：把 ffmpeg 状态写入 Log/self-test.log（与其他日志同目录） */
     private void selfTest() {
         StringBuilder sb = new StringBuilder();
-        final String selfTestPath = LOG_DIR + "/self-test.log";
+        final String selfTestPath = logDir() + "/self-test.log";
         try {
             java.io.File logf = new java.io.File(selfTestPath);
             logf.getParentFile().mkdirs();
@@ -185,7 +239,7 @@ public class MainActivity extends Activity {
                 legacy.delete();
             }
         } catch (Throwable ignored) { }
-        appLog("[自检] 结果已写入 Log/self-test.log");
+        appLog("[自检] 结果已写入数据目录 log/self-test.log");
     }
 
     private void appLog(String m) {
@@ -195,12 +249,12 @@ public class MainActivity extends Activity {
     /** B站自检是否在跑（onResume 也会检查 flag，避免只认启动那一刻） */
     private static boolean biliAutoTestRunning = false;
 
-    /** B站缓存自动自检：/sdcard/Download/ffmpeg-gui/bili-selftest.flag 存在就跑一遍，结果写 Log/bili-selftest.log */
+    /** B站缓存自动自检：{数据目录}/selftest.flag 存在就跑一遍（App 专属目录，其他应用写不进来） */
     private void biliAutoTestIfFlagged() {
         if (biliAutoTestRunning) {
             return;
         }
-        final File flag = new File(OUT_DIR + "/bili-selftest.flag");
+        final File flag = new File(extFilesDir(), "selftest.flag");
         if (!flag.isFile()) {
             return;
         }
@@ -223,9 +277,9 @@ public class MainActivity extends Activity {
         StringBuilder b = new StringBuilder();
         b.append("=== B站缓存自检 ").append(ts()).append(" pid=").append(android.os.Process.myPid())
                 .append(" opt=").append(opt).append(" ===\n");
-        String logPath = LOG_DIR + "/bili-selftest.log";
+        String logPath = logDir() + "/bili-selftest.log";
         try {
-            new File(LOG_DIR).mkdirs();
+            new File(logDir()).mkdirs();
             writeBiliTestLog(logPath, b.toString(), true);
             b.append("[通道]\n");
             b.append("Shizuku: installed=").append(shizukuInstalled())
@@ -254,10 +308,10 @@ public class MainActivity extends Activity {
             // 测试辅助：clearcovers = 清空封面缓存，用来验证「换通道后能重新拉到封面」（正常使用不会触发）
             if (opt.contains("clearcovers")) {
                 b.append("\n[封面缓存]\n");
-                File coverDir = new File(getCacheDir(), "bili-cover");
+                File coverDir = new File(getCacheDir(), COVER_DIR);
                 File[] fs0 = coverDir.listFiles();
                 int before = fs0 == null ? 0 : fs0.length;
-                int del = deleteTree(coverDir);
+                int del = deleteTree(coverDir) + deleteTree(new File(getCacheDir(), COVER_DIR_OLD));
                 b.append("清空 bili-cover：原有 ").append(before).append(" 个文件，删除 ").append(del).append('\n');
                 writeBiliTestLog(logPath, b.toString(), true);
             }
@@ -532,9 +586,15 @@ public class MainActivity extends Activity {
         writeBiliTestLog(path, text, false);
     }
 
-    /** 递归删除文件/目录，返回删除的项数（自检清封面缓存用） */
+    /** 递归删除文件/目录，返回删除的项数（自检清封面缓存用）；不跟随符号链接 */
     private int deleteTree(File f) {
-        if (f == null || !f.exists()) {
+        if (f == null) {
+            return 0;
+        }
+        if (isSymlink(f)) {
+            return f.delete() ? 1 : 0;
+        }
+        if (!f.exists()) {
             return 0;
         }
         int n = 0;
@@ -552,10 +612,19 @@ public class MainActivity extends Activity {
         return n;
     }
 
+    private static boolean isSymlink(File f) {
+        try {
+            android.system.StructStat st = android.system.Os.lstat(f.getAbsolutePath());
+            return android.system.OsConstants.S_ISLNK(st.st_mode);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     /** flush=true 时只覆盖写、不打控制台；中途落盘用 */
     private void writeBiliTestLog(String path, String text, boolean quiet) {
         try {
-            new File(LOG_DIR).mkdirs();
+            new File(logDir()).mkdirs();
             java.io.FileOutputStream fos = new java.io.FileOutputStream(path);
             fos.write(text.getBytes("UTF-8"));
             fos.close();
@@ -577,6 +646,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        ensureDataDirs();
         // v3.1：按用户选择应用深色/浅色/跟随系统外观（必须在 super 之前）
         ThemeUtil.apply(this);
         // 允许 file:// 打开文件夹
@@ -810,7 +880,7 @@ public class MainActivity extends Activity {
         installButtonFlash(findViewById(android.R.id.content));
 
         ensurePermissions();
-        checkIntent(getIntent());
+        consumePendingCmd();
 
         if (sReopenMoreAfterRecreate) {
             sReopenMoreAfterRecreate = false;
@@ -845,16 +915,29 @@ public class MainActivity extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        checkIntent(intent);
+        consumePendingCmd();
     }
 
-    private void checkIntent(Intent intent) {
-        if (intent == null) {
-            return;
+    /**
+     * 指令集页面（WebActivity）执行命令的唯一通道：走进程内静态字段，不再读 Intent extra。
+     * 安全说明（v3.5）：MainActivity 必须 exported 才能当启动器，之前用 Intent extra
+     * "run_cmd" 传命令，任意应用都能构造该 Intent 让本 App 执行任意 shell 命令；
+     * 现在改成仅本进程内可写入的静态字段，外部 Intent 带什么 extra 都不会被执行。
+     */
+    private static volatile String sPendingCmd = null;
+
+    /** 供同进程的 WebActivity 调用：排队一条待执行命令 */
+    static void queueRunCommand(String cmd) {
+        if (cmd != null && cmd.trim().length() > 0) {
+            sPendingCmd = cmd;
         }
-        String cmd = intent.getStringExtra("run_cmd");
+    }
+
+    /** 取出并执行排队命令（只在进程内调用） */
+    private void consumePendingCmd() {
+        final String cmd = sPendingCmd;
+        sPendingCmd = null;
         if (cmd != null && cmd.length() > 0) {
-            intent.removeExtra("run_cmd");
             runFullCommand(cmd);
         }
     }
@@ -903,8 +986,15 @@ public class MainActivity extends Activity {
                         afd.close();
                     } catch (Throwable ignored) {
                     }
+                    // 基准哈希取 assets 内的二进制（可信来源），不再"以自己为基准"
+                    String assetHash = sha256OfAsset("ffmpeg");
+                    ffmpegAssetHash = assetHash;
                     boolean needExtract = !bin.exists() || bin.length() == 0
                             || (assetLen > 0 && bin.length() != assetLen);
+                    if (!needExtract && assetHash != null) {
+                        // 长度对但内容不一致（被替换/写入损坏）也重新解压
+                        needExtract = !assetHash.equals(sha256Of(bin));
+                    }
                     if (needExtract) {
                         InputStream in = getAssets().open("ffmpeg");
                         OutputStream out = new FileOutputStream(bin);
@@ -928,6 +1018,9 @@ public class MainActivity extends Activity {
                                 selfTested = true;
                                 selfTest();
                             }
+                            cleanupPreviewDir();
+                            cleanupLegacyExternalDirs();
+                            cleanupOldLogs();
                             biliAutoTestIfFlagged();
                             maybeAutoUpdate();
                         }
@@ -971,6 +1064,11 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        // 提权成功（Shizuku 授权）：直接回到列表并重新直读，不再让用户多点一次
+        if (requestCode == REQ_SHIZUKU && resultCode == RESULT_OK) {
+            appendLog("[信息] Shizuku 已授权，自动重新读取缓存");
+            showBiliCache();
+        }
         // 从「开源许可」返回：重新停在「关于」页（不依赖返回结果是否 OK）
         if (requestCode == REQ_OSS) {
             if (sReopenAboutOnResume) {
@@ -1088,7 +1186,7 @@ public class MainActivity extends Activity {
         return null;
     }
 
-    /** 复制 content:// 到应用私有缓存（拿不到真实路径时） */
+    /** 复制 content:// 到应用私有缓存（拿不到真实路径时）；有大小上限，防止恶意 provider 写爆存储 */
     private String copyToCache(Uri uri) {
         try {
             String name = "input";
@@ -1105,6 +1203,11 @@ public class MainActivity extends Activity {
                     c.close();
                 }
             }
+            // provider 提供的显示名不可信：去掉路径分隔符，避免拼出子目录
+            name = name.replace('/', '_').replace('\\', '_');
+            if (name.length() > 120) {
+                name = name.substring(name.length() - 120);
+            }
             File dst = new File(getCacheDir(), System.currentTimeMillis() + "_" + name);
             InputStream in = getContentResolver().openInputStream(uri);
             if (in == null) {
@@ -1113,8 +1216,17 @@ public class MainActivity extends Activity {
             OutputStream out = new FileOutputStream(dst);
             byte[] buf = new byte[65536];
             int n;
+            long total = 0;
             setStatus("正在复制所选文件到应用空间…");
             while ((n = in.read(buf)) > 0) {
+                total += n;
+                if (total > MAX_COPY_BYTES) {
+                    in.close();
+                    out.close();
+                    dst.delete();
+                    appendLog("复制中止：文件超过 " + (MAX_COPY_BYTES / (1024 * 1024 * 1024)) + "GB 上限");
+                    return null;
+                }
                 out.write(buf, 0, n);
             }
             out.close();
@@ -1205,7 +1317,7 @@ public class MainActivity extends Activity {
                     appendLog("[信息] 属性信息：ffmpeg 退出码=0，已解析到音视频流");
                 }
                 String md = buildInfoMd(in, out.toString());
-                File dir = new File(INFO_DIR);
+                File dir = new File(infoDir());
                 dir.mkdirs();
                 String base = in.getName();
                 int dot = base.lastIndexOf('.');
@@ -1589,6 +1701,27 @@ public class MainActivity extends Activity {
         /** 直读模式下封面在原始缓存里的路径 */
         String coverRemote = "";
         long totalSize = 0;
+        /** 完整性标记（v3.5）：缺 entry / 缺源文件 / 缺封面，用于列表角标与操作拦截 */
+        boolean hasEntry = true;
+        boolean hasVideo = true;
+        boolean hasAudio = true;
+        boolean hasCover = true;
+        /** 损坏：源文件缺 video.m4s 或 audio.m4s（缺 entry 不算红角标） */
+        boolean damaged() {
+            return !hasVideo || !hasAudio;
+        }
+        /** 是否可正常合成 */
+        boolean operative() {
+            return hasVideo;
+        }
+        /** 缺失项描述，用于控制台与弹窗 */
+        String missingText() {
+            StringBuilder b = new StringBuilder();
+            if (!hasEntry) b.append("entry.json ");
+            if (!hasVideo) b.append("video.m4s ");
+            if (!hasCover) b.append("cover.jpg ");
+            return b.toString().trim();
+        }
         /** entry.json 里的 total_time_milli（毫秒），0 表示未知 */
         long durationMs = 0;
         /** 后台探测得到的编码与时长，未探测时为空 */
@@ -1695,6 +1828,8 @@ public class MainActivity extends Activity {
                 cover = new File(dir.getParentFile(), "cover.jpg");
             }
             it.coverPath = cover.isFile() ? cover.getAbsolutePath() : null;
+            it.hasEntry = true;
+            it.hasCover = it.coverPath != null;
 
             // 条目来自「只导入小文件」时，本地没有 m4s：仍然返回，合成时再取
             boolean hasLocalMedia = false;
@@ -1728,10 +1863,15 @@ public class MainActivity extends Activity {
                 it.quality = trimTo(o.optString("type_tag"), "");
                 it.totalSize = o.optLong("total_bytes", 0);
                 hasLocalMedia = false;
+                // 既没有本地 m4s 也没有可直读的原始目录 → 源文件缺失，操作必须拦
+                it.hasVideo = it.mediaRemote;
+                it.hasAudio = it.mediaRemote;
             } else {
                 it.videoPath = new File(best, "video.m4s").getAbsolutePath();
                 File audio = new File(best, "audio.m4s");
                 it.audioPath = audio.isFile() ? audio.getAbsolutePath() : null;
+                it.hasVideo = true;
+                it.hasAudio = it.audioPath != null;
                 it.quality = best.equals(dir) ? "" : best.getName();
             }
             it.qualityDesc = trimTo(o.optString("quality_pithy_description"), "");
@@ -1866,11 +2006,15 @@ public class MainActivity extends Activity {
     private static final int BILI_MODE_TRAD = 4;
     private static final String[] BILI_MODE_NAMES = {"自动", "Shizuku", "root", "adb", "传统"};
     private static final String[] BILI_MODE_DESC = {
-            "按 Shizuku → root → 传统 依次尝试",
+            "按 root → Shizuku → adb → 传统 依次尝试",
             "用 Shizuku 以 shell 身份读缓存（无需 root）",
             "用 su 直接读原始缓存（首次会弹 root 授权）",
             "给出一条 adb 命令，电脑上执行一次即可",
             "直接选视频/音频文件合成（3.2 方式）"
+    };
+    /** 访问方式的展示顺序：权限从高到低、手续从简到繁（默认 root） */
+    private static final int[] BILI_MODE_ORDER = {
+            BILI_MODE_ROOT, BILI_MODE_SHIZUKU, BILI_MODE_ADB, BILI_MODE_TRAD, BILI_MODE_AUTO
     };
     /** Shizuku 授权请求码 */
     private static final int REQ_SHIZUKU = 402;
@@ -1879,7 +2023,8 @@ public class MainActivity extends Activity {
     private static final String BILI_IMPORT = OUT_DIR + "/bili-cache";
 
     private int biliMode() {
-        return prefs == null ? BILI_MODE_AUTO : prefs.getInt("bili_mode", BILI_MODE_AUTO);
+        // v3.5：默认 root（最高权限、手续最简）；老版本存的「自动」保持可用
+        return prefs == null ? BILI_MODE_ROOT : prefs.getInt("bili_mode", BILI_MODE_ROOT);
     }
 
     private void setBiliMode(int m) {
@@ -1962,10 +2107,17 @@ public class MainActivity extends Activity {
     private int resolveBiliMode() {
         int m = biliMode();
         if (m == BILI_MODE_AUTO) {
+            // 权限从高到低：root → Shizuku → adb（仅曾配对成功）→ 传统
+            if (hasRoot()) {
+                return BILI_MODE_ROOT;
+            }
             if (shizukuReady()) {
                 return BILI_MODE_SHIZUKU;
             }
-            return hasRoot() ? BILI_MODE_ROOT : BILI_MODE_TRAD;
+            if (prefs != null && prefs.getBoolean("bili_adb_ok", false)) {
+                return BILI_MODE_ADB;
+            }
+            return BILI_MODE_TRAD;
         }
         if (m == BILI_MODE_SHIZUKU) {
             return shizukuReady() ? BILI_MODE_SHIZUKU : BILI_MODE_TRAD;
@@ -1974,6 +2126,25 @@ public class MainActivity extends Activity {
             return hasRoot() ? BILI_MODE_ROOT : BILI_MODE_TRAD;
         }
         return m;
+    }
+
+    /** 扫描通道优先级：所选通道在前，然后按 root → Shizuku → adb 降级（去重，跳过传统/自动） */
+    private int[] biliScanChain(int start) {
+        int[] candidates = {start, BILI_MODE_ROOT, BILI_MODE_SHIZUKU, BILI_MODE_ADB};
+        java.util.List<Integer> list = new java.util.ArrayList<Integer>();
+        for (int m : candidates) {
+            if (m == BILI_MODE_TRAD || m == BILI_MODE_AUTO) {
+                continue;
+            }
+            if (!list.contains(m)) {
+                list.add(m);
+            }
+        }
+        int[] out = new int[list.size()];
+        for (int i = 0; i < out.length; i++) {
+            out[i] = list.get(i);
+        }
+        return out;
     }
 
     /** Shizuku 可用且已授权 */
@@ -2076,15 +2247,15 @@ public class MainActivity extends Activity {
             return false;
         }
         // 原始目录下找含 video.m4s 的清晰度子目录，复制整个子目录（只有两三个文件）
-        String script = "d='" + it.remoteDir + "'; "
+        String script = "d='" + shq(it.remoteDir) + "'; "
                 + "q=\"\"; for x in \"$d\"/*/; do if [ -f \"$x/video.m4s\" ]; then "
                 + "sz=$(wc -c < \"$x/video.m4s\" 2>/dev/null); "
                 + "if [ -z \"$best\" ] || [ \"$sz\" -gt \"$best\" ]; then best=$sz; q=\"$x\"; fi; fi; done; "
                 + "if [ -z \"$q\" ] && [ -f \"$d/video.m4s\" ]; then q=\"$d/\"; fi; "
                 + "if [ -z \"$q\" ]; then echo NOQ; exit 0; fi; "
-                + "mkdir -p '" + it.dirPath + "/media'; "
-                + "cp \"${q}video.m4s\" '" + it.dirPath + "/media/' && "
-                + "if [ -f \"${q}audio.m4s\" ]; then cp \"${q}audio.m4s\" '" + it.dirPath + "/media/'; fi; "
+                + "mkdir -p '" + shq(it.dirPath + "/media") + "'; "
+                + "cp \"${q}video.m4s\" '" + shq(it.dirPath + "/media") + "/' && "
+                + "if [ -f \"${q}audio.m4s\" ]; then cp \"${q}audio.m4s\" '" + shq(it.dirPath + "/media") + "/'; fi; "
                 + "echo MEDIA_OK";
         try {
             String out;
@@ -2223,7 +2394,7 @@ public class MainActivity extends Activity {
                 "【方式二】无线调试（App 内完成，不需要电脑）\n"
                         + "1. 设置 → 开发者选项 → 无线调试 → 开启\n"
                         + "2. 点「使用配对码配对设备」，把弹窗里的端口和 6 位配对码填到下面\n"
-                        + "3. 点「配对」；成功后把「无线调试」主页面显示的端口填到连接端口，点「连接」\n"
+                        + "3. 填好「连接端口」后点「配对」——配对成功会自动连接并直接读取缓存\n"
                         + "配对只需做一次，之后只要手机和 App 在同一网络下点「连接」即可。"));
 
         final EditText etPairPort = panelInput("配对端口（配对弹窗里显示）", android.text.InputType.TYPE_CLASS_NUMBER);
@@ -2270,8 +2441,18 @@ public class MainActivity extends Activity {
                         ui.post(new Runnable() {
                             @Override
                             public void run() {
-                                tvStatus.setText(ok ? "状态：配对成功，填连接端口后点「连接」"
-                                        : "状态：配对失败，检查配对码/端口，或重开配对弹窗");
+                                if (!ok) {
+                                    tvStatus.setText("状态：配对失败，检查配对码/端口，或重开配对弹窗");
+                                    return;
+                                }
+                                int cp = parseIntSafe(etConnPort.getText().toString());
+                                if (cp > 0) {
+                                    // 配对成功且已填连接端口：直接自动连接并读取，不用用户再点
+                                    tvStatus.setText("状态：配对成功，正在自动连接…");
+                                    doAdbConnect(cp, tvStatus);
+                                } else {
+                                    tvStatus.setText("状态：配对成功，填「连接端口」后点「连接」");
+                                }
                             }
                         });
                     }
@@ -2284,79 +2465,15 @@ public class MainActivity extends Activity {
         bConn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                final int cp = parseIntSafe(etConnPort.getText().toString());
+                int cp = parseIntSafe(etConnPort.getText().toString());
                 if (cp <= 0) {
                     toast("请填连接端口");
                     return;
                 }
-                tvStatus.setText("状态：连接中…");
-                new Thread(new Runnable() {
-                    @Override
-                    public void run() {
-                        final boolean ok;
-                        try {
-                            BiliAdb adb = BiliAdb.get(MainActivity.this);
-                            ok = adb.connect("127.0.0.1", cp);
-                        } catch (Throwable t) {
-                            appendLog("[错误] adb 连接异常：" + t);
-                            ui.post(new Runnable() {
-                                @Override
-                                public void run() {
-                                    tvStatus.setText("状态：连接失败（见日志）");
-                                }
-                            });
-                            return;
-                        }
-                        appendLog("[信息] adb 连接" + (ok ? "成功" : "失败"));
-                        ui.post(new Runnable() {
-                            @Override
-                            public void run() {
-                                tvStatus.setText(ok ? "状态：已连接，点「导入缓存」"
-                                        : "状态：连接失败（未配对/端口不对/无线调试已关闭）");
-                            }
-                        });
-                    }
-                }).start();
+                doAdbConnect(cp, tvStatus);
             }
         });
         row2.addView(bConn);
-
-        LinearLayout row3 = panelRow(card);
-        Button bImport = panelButton("导入缓存", R.drawable.bg_btn_muted, R.attr.cBtnMutedText);
-        bImport.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                tvStatus.setText("状态：导入中…");
-                new Thread(new Runnable() {
-                    @Override
-                    public void run() {
-                        boolean ok = runAdbImport();
-                        appendLog("[信息] adb 导入" + (ok ? "成功" : "失败"));
-                        final boolean fok = ok;
-                        ui.post(new Runnable() {
-                            @Override
-                            public void run() {
-                                if (fok) {
-                                    tvStatus.setText("状态：导入完成，正在打开列表…");
-                                    showBiliCache();
-                                } else {
-                                    tvStatus.setText("状态：导入失败（先点「连接」，或检查日志）");
-                                }
-                            }
-                        });
-                    }
-                }).start();
-            }
-        });
-        row3.addView(bImport);
-        Button bBack = panelButton("返回", R.drawable.bg_btn_muted, R.attr.cBtnMutedText, FLASH_TEXT);
-        bBack.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                showBiliModePanel();
-            }
-        });
-        row3.addView(bBack);
 
         panelBack(root, null, new Runnable() {
             @Override
@@ -2365,6 +2482,46 @@ public class MainActivity extends Activity {
             }
         });
         panelShow(root);
+    }
+
+    /** adb 连接：成功后写标记、直接读缓存并进入列表（配对成功也会自动走这里） */
+    private void doAdbConnect(final int cp, final android.widget.TextView tvStatus) {
+        tvStatus.setText("状态：连接中…");
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final boolean ok;
+                try {
+                    BiliAdb adb = BiliAdb.get(MainActivity.this);
+                    ok = adb.connect("127.0.0.1", cp);
+                } catch (Throwable t) {
+                    appendLog("[错误] adb 连接异常：" + t);
+                    ui.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            tvStatus.setText("状态：连接失败（见日志）");
+                        }
+                    });
+                    return;
+                }
+                appendLog("[信息] adb 连接" + (ok ? "成功" : "失败"));
+                if (ok && prefs != null) {
+                    prefs.edit().putBoolean("bili_adb_ok", true).apply();
+                }
+                ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (ok) {
+                            // 连接成功直接返回并直读刷新，不再让用户多点一步
+                            tvStatus.setText("状态：已连接，正在读取缓存…");
+                            showBiliCache();
+                        } else {
+                            tvStatus.setText("状态：连接失败（未配对/端口不对/无线调试已关闭）");
+                        }
+                    }
+                });
+            }
+        }).start();
     }
 
     /** 面板里的单行输入框（与首页输入框同款圆角样式） */
@@ -2429,9 +2586,10 @@ public class MainActivity extends Activity {
                 final boolean shiz = shizukuInstalled();
                 final boolean shizOk = shiz && ShizukuShell.granted();
                 final boolean rootOk = hasRoot();
-                // 「自动」按钮显示的是自动模式实际会用的通道（与当前手动选择无关）
-                final int resolved = (shizOk && !ShizukuShell.recentlyFailed())
-                        ? BILI_MODE_SHIZUKU : (rootOk ? BILI_MODE_ROOT : BILI_MODE_TRAD);
+                // 「自动」按钮显示的是自动模式实际会用的通道（root 优先）
+                final int resolved = rootOk ? BILI_MODE_ROOT
+                        : ((shizOk && !ShizukuShell.recentlyFailed()) ? BILI_MODE_SHIZUKU
+                        : BILI_MODE_TRAD);
                 ui.post(new Runnable() {
                     @Override
                     public void run() {
@@ -2453,17 +2611,20 @@ public class MainActivity extends Activity {
             }
         }).start();
         LinearLayout card = panelCard(root);
-        String[] labels = new String[BILI_MODE_NAMES.length];
+        // 按「权限高→低、手续简→繁」排序：root / Shizuku / adb / 传统 / 自动
+        String[] labels = new String[BILI_MODE_ORDER.length];
         for (int i = 0; i < labels.length; i++) {
-            labels[i] = (i == cur ? "✓ " : "") + BILI_MODE_NAMES[i];
+            int m = BILI_MODE_ORDER[i];
+            labels[i] = (m == cur ? "✓ " : "") + BILI_MODE_NAMES[m];
         }
         panelItemsStyled(card, labels, null, new PanelAction() {
             @Override
             public void run(int which) {
-                setBiliMode(which);
-                if (which == BILI_MODE_ADB) {
+                final int mode = BILI_MODE_ORDER[which];
+                setBiliMode(mode);
+                if (mode == BILI_MODE_ADB) {
                     showBiliAdbPanel();
-                } else if (which == BILI_MODE_SHIZUKU) {
+                } else if (mode == BILI_MODE_SHIZUKU) {
                     if (!shizukuInstalled()) {
                         toast("没有检测到正在运行的 Shizuku，已按传统方式读取");
                     } else if (!ShizukuShell.granted()) {
@@ -2501,7 +2662,7 @@ public class MainActivity extends Activity {
 
     /** 封面解码缓存 */
     private final android.util.LruCache<String, android.graphics.Bitmap> biliCoverCache =
-            new android.util.LruCache<String, android.graphics.Bitmap>(16 * 1024) {
+            new android.util.LruCache<String, android.graphics.Bitmap>(6 * 1024) {
                 @Override
                 protected int sizeOf(String key, android.graphics.Bitmap b) {
                     return b == null ? 0 : b.getByteCount() / 1024;
@@ -2522,7 +2683,7 @@ public class MainActivity extends Activity {
     /** shell 端 ffmpeg：/data/local/tmp 可执行；App 私有目录 shell 读不到，所以先落到 /sdcard 再让 shell 复制 */
     private static final String SHELL_FFMPEG_DIR = "/data/local/tmp/ffg";
     private static final String SHELL_FFMPEG = SHELL_FFMPEG_DIR + "/ffmpeg";
-    private static final String SHARED_BIN = OUT_DIR + "/bin/ffmpeg";
+
     /** 缓存索引 prefs key：路径 + 列表直接存下来，下次秒开 */
     private static final String PREF_BILI_INDEX = "bili_index";
 
@@ -2553,20 +2714,37 @@ public class MainActivity extends Activity {
         return null;
     }
 
-    /** 把内置 ffmpeg 放到 shell 能执行的位置（/data/local/tmp） */
-    private boolean stageShellFfmpeg() {
+    /**
+     * 把内置 ffmpeg 放到 shell 能执行的位置（/data/local/tmp）。
+     * 安全（v3.5）：/sdcard 上的中转副本任何应用都能写，所以这里全程用 SHA-256 校验：
+     * 1) 中转副本长度或哈希与内置二进制不一致就重写；
+     * 2) 复制到 /data/local/tmp 后再在 shell 端算一次哈希，不一致就删掉并拒绝执行。
+     */
+    private synchronized boolean stageShellFfmpeg() {
         try {
-            File shared = new File(SHARED_BIN);
-            if (!shared.isFile() || shared.length() != ffmpegBin.length()) {
+            String base = ffmpegAssetHash;
+            if (base == null) {
+                base = sha256Of(ffmpegBin);
+            }
+            final String wantHash = base;
+            if (wantHash == null) {
+                logError("准备 shell ffmpeg 失败：无法计算内置二进制哈希");
+                return false;
+            }
+            File shared = new File(sharedBinPath());
+            boolean sharedOk = shared.isFile() && shared.length() == ffmpegBin.length()
+                    && wantHash.equals(sha256Of(shared));
+            if (!sharedOk) {
                 File dir = shared.getParentFile();
                 if (dir != null && !dir.isDirectory() && !dir.mkdirs()) {
                     return false;
                 }
+                File tmp = new File(shared.getAbsolutePath() + ".part");
                 java.io.FileInputStream in = null;
                 java.io.FileOutputStream out = null;
                 try {
                     in = new java.io.FileInputStream(ffmpegBin);
-                    out = new java.io.FileOutputStream(shared);
+                    out = new java.io.FileOutputStream(tmp);
                     byte[] buf = new byte[64 * 1024];
                     int n;
                     while ((n = in.read(buf)) > 0) {
@@ -2586,38 +2764,175 @@ public class MainActivity extends Activity {
                         }
                     }
                 }
+                if (tmp.length() != ffmpegBin.length()) {
+                    tmp.delete();
+                    logError("准备 shell ffmpeg 失败：中转副本写入不完整");
+                    return false;
+                }
+                shared.delete();
+                if (!tmp.renameTo(shared)) {
+                    tmp.delete();
+                    logError("准备 shell ffmpeg 失败：中转副本改名失败");
+                    return false;
+                }
             }
-            String r = privExec("mkdir -p '" + SHELL_FFMPEG_DIR + "' && cp '" + shq(SHARED_BIN)
-                    + "' '" + SHELL_FFMPEG + "' && chmod 755 '" + SHELL_FFMPEG + "' && echo STAGE_OK");
-            return r != null && r.contains("STAGE_OK");
+            // 复制并校验；失败时把中转副本重写一次再试（并发预览/被替换都可能造成首轮失败）
+            for (int attempt = 0; attempt < 2; attempt++) {
+                String r = privExec("mkdir -p '" + SHELL_FFMPEG_DIR + "' && cp '" + shq(sharedBinPath())
+                        + "' '" + SHELL_FFMPEG + "' && chmod 755 '" + SHELL_FFMPEG
+                        + "' && sha256sum '" + SHELL_FFMPEG + "' 2>/dev/null | cut -d' ' -f1");
+                if (r != null && r.toLowerCase(java.util.Locale.US).contains(wantHash)) {
+                    return true;
+                }
+                privExec("rm -f '" + SHELL_FFMPEG + "'");
+                // 重写 /sdcard 中转副本（可能有别的进程动过它）
+                shared.delete();
+                writeSharedBin(shared);
+                if (attempt == 1) {
+                    logError("shell ffmpeg 校验失败（重写中转副本后仍不一致），已拒绝执行");
+                }
+            }
+            return false;
         } catch (Throwable t) {
             logError("准备 shell ffmpeg 失败：" + t);
             return false;
         }
     }
 
+    /** 把内置 ffmpeg 写到 /sdcard 中转文件（.part + 改名） */
+    private boolean writeSharedBin(File shared) {
+        File dir = shared.getParentFile();
+        if (dir != null && !dir.isDirectory() && !dir.mkdirs()) {
+            return false;
+        }
+        File tmp = new File(shared.getAbsolutePath() + ".part");
+        java.io.FileInputStream in = null;
+        java.io.FileOutputStream out = null;
+        try {
+            in = new java.io.FileInputStream(ffmpegBin);
+            out = new java.io.FileOutputStream(tmp);
+            byte[] buf = new byte[64 * 1024];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                out.write(buf, 0, n);
+            }
+            return tmp.length() == ffmpegBin.length() && tmp.renameTo(shared);
+        } catch (Throwable t) {
+            return false;
+        } finally {
+            if (in != null) {
+                try {
+                    in.close();
+                } catch (Exception ignored) {
+                }
+            }
+            if (out != null) {
+                try {
+                    out.close();
+                } catch (Exception ignored) {
+                }
+            }
+        }
+    }
+
+    /** 内置 ffmpeg 资产哈希（启动时算一次），作为暂存/解压的校验基准 */
+    private volatile String ffmpegAssetHash = null;
+
+    /** 计算 assets 中某个文件的 SHA-256；失败返回 null */
+    private String sha256OfAsset(String name) {
+        java.io.InputStream in = null;
+        try {
+            java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+            in = getAssets().open(name);
+            byte[] buf = new byte[64 * 1024];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                md.update(buf, 0, n);
+            }
+            return hex(md.digest());
+        } catch (Throwable t) {
+            return null;
+        } finally {
+            if (in != null) {
+                try {
+                    in.close();
+                } catch (Exception ignored) {
+                }
+            }
+        }
+    }
+
+    /** 计算文件 SHA-256（小写十六进制）；失败返回 null */
+    private static String sha256Of(File f) {
+        java.io.FileInputStream in = null;
+        try {
+            java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+            in = new java.io.FileInputStream(f);
+            byte[] buf = new byte[64 * 1024];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                md.update(buf, 0, n);
+            }
+            return hex(md.digest());
+        } catch (Throwable t) {
+            return null;
+        } finally {
+            if (in != null) {
+                try {
+                    in.close();
+                } catch (Exception ignored) {
+                }
+            }
+        }
+    }
+
+    /** 计算字节数组 SHA-256；失败返回 null */
+    private static String sha256Of(byte[] data) {
+        try {
+            java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+            md.update(data);
+            return hex(md.digest());
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static String hex(byte[] d) {
+        StringBuilder sb = new StringBuilder(d.length * 2);
+        for (byte b : d) {
+            sb.append(Character.forDigit((b >> 4) & 0xF, 16)).append(Character.forDigit(b & 0xF, 16));
+        }
+        return sb.toString();
+    }
+
     /**
      * 单个空间的扫描脚本：输出
      * ==E|<条目目录> / 一行 entry.json / Q|<清晰度目录>|视频字节|音频字节 / C|<封面> / ==Z
+     */
+    /**
+     * 扫描脚本（v3.5 优化版）。
+     * 旧版对每个清晰度目录都要 fork 一次 `wc -c`（视频+音频各一次），残损检测又加了一遍目录遍历，
+     * 扫描一个空间要几十上百次 fork，实测明显拖慢。现在改成：
+     *  · 视频/音频大小用一次 `stat -c '%s|%n'` 批量拿到（一次 fork 拿一个条目的全部清晰度）
+     *  · 判空（hasmedia）也只用一次 stat，不再逐目录 [ -f ] 循环
+     * 输出格式：V|视频路径|字节  A|音频路径|字节  C|封面路径  ==E/==N/==Z 分隔条目。
      */
     private String biliScanScript(String root) {
         StringBuilder s = new StringBuilder();
         s.append("R='").append(shq(root)).append("'; ");
         s.append("if [ ! -d \"$R\" ]; then echo NODIR; exit 0; fi; echo \"ROOT|$R\"; ");
-        s.append("emit(){ d=\"$1\"; [ -f \"$d/entry.json\" ] || return 0; ");
-        s.append("echo \"==E|$d\"; head -c 8000 \"$d/entry.json\"; echo; ");
-        s.append("for q in \"$d\"/*/; do [ -f \"$q/video.m4s\" ] || continue; ");
-        s.append("sz=$(wc -c < \"$q/video.m4s\" 2>/dev/null); az=0; ");
-        s.append("[ -f \"$q/audio.m4s\" ] && az=$(wc -c < \"$q/audio.m4s\" 2>/dev/null); ");
-        s.append("echo \"Q|${q%/}|$sz|$az\"; done; ");
-        s.append("if [ -f \"$d/video.m4s\" ]; then sz=$(wc -c < \"$d/video.m4s\"); az=0; ");
-        s.append("[ -f \"$d/audio.m4s\" ] && az=$(wc -c < \"$d/audio.m4s\"); ");
-        s.append("echo \"Q|$d|$sz|$az\"; fi; ");
-        s.append("for cp in \"$d/cover.jpg\" \"$d/../cover.jpg\"; do [ -f \"$cp\" ] && { echo \"C|$cp\"; break; }; done; echo \"==Z\"; }; ");
+        s.append("emit(){ d=\"$1\"; if [ -f \"$d/entry.json\" ]; then echo \"==E|$d\"; head -c 8000 \"$d/entry.json\"; echo; else echo \"==N|$d\"; fi; ");
+        s.append("stat -c '%s|%n' \"$d\"/*/video.m4s \"$d\"/video.m4s 2>/dev/null | while IFS='|' read -r sz p; do echo \"V|$p|$sz\"; done; ");
+        s.append("stat -c '%s|%n' \"$d\"/*/audio.m4s \"$d\"/audio.m4s 2>/dev/null | while IFS='|' read -r sz p; do echo \"A|$p|$sz\"; done; ");
+        // 封面：同目录 / 上级 / 上上级，任意图片扩展名（cover.jpg 实际可能是 PNG）
+        s.append("for cp in \"$d\"/cover.* \"$d\"/../cover.* \"$d\"/../../cover.*; do [ -f \"$cp\" ] && { echo \"C|$cp\"; break; }; done; echo \"==Z\"; }; ");
+        // 判空用 shell 内建 glob + [ -f ]（零 fork）；不能用 stat 的退出码——只要有参数路径不存在，
+        // stat 就会返回非零，「视频只在子目录里」的残损项会被漏掉
+        s.append("hasmedia(){ set -- \"$1\"/*/video.m4s \"$1\"/video.m4s; for f in \"$@\"; do [ -f \"$f\" ] && return 0; done; return 1; }; ");
         s.append("n=0; for a in \"$R\"/*; do [ -d \"$a\" ] || continue; ");
-        s.append("if [ -f \"$a/entry.json\" ]; then n=$((n+1)); emit \"$a\"; else ");
+        s.append("if [ -f \"$a/entry.json\" ] || hasmedia \"$a\"; then n=$((n+1)); emit \"$a\"; else ");
         s.append("for b in \"$a\"/*; do [ -d \"$b\" ] || continue; ");
-        s.append("if [ -f \"$b/entry.json\" ]; then n=$((n+1)); emit \"$b\"; fi; done; fi; ");
+        s.append("if [ -f \"$b/entry.json\" ] || hasmedia \"$b\"; then n=$((n+1)); emit \"$b\"; fi; done; fi; ");
         s.append("[ $n -ge 120 ] && break; done; echo \"==DONE\"");
         return s.toString();
     }
@@ -2629,10 +2944,10 @@ public class MainActivity extends Activity {
         }
         String dir = null;
         StringBuilder json = null;
+        boolean noEntry = false;
         String cover = "";
-        String bestQ = null;
-        long bestV = -1;
-        long bestA = 0;
+        java.util.Map<String, Long> vids = new java.util.HashMap<String, Long>();
+        java.util.Map<String, Long> auds = new java.util.HashMap<String, Long>();
         for (String raw : out.split("\n")) {
             String line = raw.trim();
             if (line.length() == 0) {
@@ -2641,34 +2956,65 @@ public class MainActivity extends Activity {
             if (line.startsWith("==E|")) {
                 dir = line.substring(4);
                 json = new StringBuilder();
+                noEntry = false;
                 cover = "";
-                bestQ = null;
-                bestV = -1;
-                bestA = 0;
-            } else if (line.startsWith("Q|")) {
+                vids.clear();
+                auds.clear();
+            } else if (line.startsWith("==N|")) {
+                // 残损项：有源文件但没有 entry.json
+                dir = line.substring(4);
+                json = null;
+                noEntry = true;
+                cover = "";
+                vids.clear();
+                auds.clear();
+            } else if (line.startsWith("V|")) {
                 String[] p = line.split("\\|");
-                if (p.length >= 4) {
+                if (p.length >= 3) {
                     try {
-                        long v = Long.parseLong(p[2].trim());
-                        long a = Long.parseLong(p[3].trim());
-                        if (v > bestV) {
-                            bestV = v;
-                            bestA = a;
-                            bestQ = p[1];
-                        }
+                        vids.put(p[1], Long.parseLong(p[2].trim()));
+                    } catch (Exception ignored) {
+                    }
+                }
+            } else if (line.startsWith("A|")) {
+                String[] p = line.split("\\|");
+                if (p.length >= 3) {
+                    try {
+                        auds.put(p[1], Long.parseLong(p[2].trim()));
                     } catch (Exception ignored) {
                     }
                 }
             } else if (line.startsWith("C|")) {
                 cover = line.substring(2);
             } else if (line.startsWith("==Z")) {
+                // 从所有清晰度里挑视频最大的那一档，音频取同目录
+                String bestQ = null;
+                long bestV = -1;
+                long bestA = 0;
+                for (java.util.Map.Entry<String, Long> e : vids.entrySet()) {
+                    String vp = e.getKey();
+                    long sz = e.getValue() == null ? 0 : e.getValue();
+                    if (!vp.endsWith("/video.m4s")) {
+                        continue;
+                    }
+                    String qd = vp.substring(0, vp.length() - "/video.m4s".length());
+                    if (sz > bestV) {
+                        bestV = sz;
+                        bestQ = qd;
+                        Long a = auds.get(qd + "/audio.m4s");
+                        bestA = a == null ? 0 : a;
+                    }
+                }
                 BiliItem it = buildDirectItem(space, dir, json == null ? "" : json.toString(),
-                        bestQ, bestV, bestA, cover);
+                        bestQ, bestV, bestA, cover, noEntry);
                 if (it != null) {
                     into.add(it);
                 }
                 dir = null;
                 json = null;
+                noEntry = false;
+                vids.clear();
+                auds.clear();
             } else if (json != null) {
                 json.append(line);
             }
@@ -2676,28 +3022,43 @@ public class MainActivity extends Activity {
     }
 
     private BiliItem buildDirectItem(String space, String dir, String json, String bestQ,
-                                     long videoBytes, long audioBytes, String cover) {
-        if (dir == null || bestQ == null || videoBytes <= 0) {
+                                     long videoBytes, long audioBytes, String cover, boolean noEntry) {
+        if (dir == null) {
             return null;
         }
         BiliItem it = new BiliItem();
         it.direct = true;
         it.dirPath = dir;
         it.space = "999".equals(space) ? 999 : 0;
-        it.remoteDir = bestQ;
-        it.videoPath = bestQ + "/video.m4s";
-        it.audioPath = audioBytes > 0 ? bestQ + "/audio.m4s" : null;
-        it.totalSize = videoBytes + Math.max(0, audioBytes);
-        String title = jsonStr(json, "title");
-        String season = jsonStr(json, "season_title");
-        String part = jsonStr(json, "part");
-        it.title = title.length() > 0 ? title : (part.length() > 0 ? part : lastSegment(dir));
-        it.subTitle = season.length() > 0 && !season.equals(it.title) ? season
-                : (part.length() > 0 && !part.equals(it.title) ? part : "");
-        it.quality = bestQ.equals(dir) ? "" : lastSegment(bestQ);
-        it.qualityDesc = jsonStr(json, "quality_pithy_description");
-        long ms = jsonLong(json, "total_time_milli");
-        if (ms <= 0) {
+        it.hasEntry = !noEntry;
+        it.hasVideo = bestQ != null && videoBytes > 0;
+        it.hasAudio = bestQ != null && audioBytes > 0;
+        it.hasCover = cover.length() > 0;
+        if (it.hasVideo) {
+            it.remoteDir = bestQ;
+            it.videoPath = bestQ + "/video.m4s";
+            it.audioPath = it.hasAudio ? bestQ + "/audio.m4s" : null;
+            it.totalSize = videoBytes + Math.max(0, audioBytes);
+        }
+        if (noEntry) {
+            // 残损项：没有 entry.json，用目录名当标题，封面从目录里取
+            it.title = lastSegment(dir);
+            it.subTitle = "";
+        } else {
+            String title = jsonStr(json, "title");
+            String season = jsonStr(json, "season_title");
+            String part = jsonStr(json, "part");
+            it.title = title.length() > 0 ? title : (part.length() > 0 ? part : lastSegment(dir));
+            it.subTitle = season.length() > 0 && !season.equals(it.title) ? season
+                    : (part.length() > 0 && !part.equals(it.title) ? part : "");
+        }
+        if (it.title.length() == 0) {
+            it.title = "未知标题";
+        }
+        it.quality = bestQ == null || bestQ.equals(dir) ? "" : lastSegment(bestQ);
+        it.qualityDesc = noEntry ? "" : jsonStr(json, "quality_pithy_description");
+        long ms = noEntry ? 0 : jsonLong(json, "total_time_milli");
+        if (ms <= 0 && !noEntry) {
             ms = jsonLong(json, "total_time") * 1000L;
         }
         it.durationMs = ms;
@@ -2838,6 +3199,10 @@ public class MainActivity extends Activity {
                 o.put("cr", it.coverRemote == null ? "" : it.coverRemote);
                 o.put("cp", it.coverPath == null ? "" : it.coverPath);
                 o.put("di", it.direct);
+                o.put("he", it.hasEntry);
+                o.put("hv", it.hasVideo);
+                o.put("ha", it.hasAudio);
+                o.put("hc", it.hasCover);
                 arr.put(o);
             }
             prefs.edit().putString(PREF_BILI_INDEX, arr.toString()).apply();
@@ -2867,6 +3232,10 @@ public class MainActivity extends Activity {
                 String a = o.optString("a", "");
                 it.videoPath = v.length() > 0 ? v : null;
                 it.audioPath = a.length() > 0 ? a : null;
+                it.hasEntry = o.optBoolean("he", true);
+                it.hasVideo = o.optBoolean("hv", v.length() > 0);
+                it.hasAudio = o.optBoolean("ha", a.length() > 0);
+                it.hasCover = o.optBoolean("hc", true);
                 it.quality = o.optString("q", "");
                 it.qualityDesc = o.optString("qd", "");
                 it.totalSize = o.optLong("sz", 0);
@@ -2884,11 +3253,99 @@ public class MainActivity extends Activity {
         return out;
     }
 
+    /** 封面落盘的最大宽度：列表卡片只有 74dp 高、预览页约一整屏宽，1080 足够且省 80% 空间 */
+    private static final int COVER_MAX_WIDTH = 1080;
+    /** 封面 JPEG 质量（约 q6）：实测 570KB 原图 → 40KB 量级 */
+    private static final int COVER_QUALITY = 80;
+    /** 旧版原图缓存目录（v3.5 起改用压缩目录，旧目录首次进入列表时清掉） */
+    private static final String COVER_DIR_OLD = "bili-cover";
+    private static final String COVER_DIR = "bili-cover-v2";
+
     private File coverCacheFile(String remote) {
-        File dir = new File(getCacheDir(), "bili-cover");
+        File dir = new File(getCacheDir(), COVER_DIR);
         String h = Integer.toHexString(remote.hashCode()) + "_" + remote.length();
         return new File(dir, h + ".jpg");
     }
+
+    /** 把原图压成「最大宽 1080 + JPEG q80」再落盘；失败返回 false（调用方回退写原图） */
+    private boolean saveCoverCompressed(byte[] jpeg, File cache) {
+        android.graphics.Bitmap bmp = null;
+        android.graphics.Bitmap scaled = null;
+        try {
+            android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options();
+            o.inJustDecodeBounds = true;
+            android.graphics.BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length, o);
+            if (o.outWidth <= 0 || o.outHeight <= 0) {
+                return false;
+            }
+            int sample = 1;
+            while (o.outWidth / (sample * 2) >= COVER_MAX_WIDTH) {
+                sample *= 2;
+            }
+            android.graphics.BitmapFactory.Options o2 = new android.graphics.BitmapFactory.Options();
+            o2.inSampleSize = sample;
+            bmp = android.graphics.BitmapFactory.decodeByteArray(jpeg, 0, jpeg.length, o2);
+            if (bmp == null) {
+                return false;
+            }
+            scaled = bmp;
+            if (bmp.getWidth() > COVER_MAX_WIDTH) {
+                int h = Math.max(1, Math.round(bmp.getHeight() * (COVER_MAX_WIDTH / (float) bmp.getWidth())));
+                scaled = android.graphics.Bitmap.createScaledBitmap(bmp, COVER_MAX_WIDTH, h, true);
+            }
+            File tmp = new File(cache.getAbsolutePath() + ".part");
+            java.io.FileOutputStream fos = new java.io.FileOutputStream(tmp);
+            boolean ok;
+            try {
+                ok = scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, COVER_QUALITY, fos);
+            } finally {
+                fos.close();
+            }
+            if (!ok || tmp.length() <= 0) {
+                tmp.delete();
+                return false;
+            }
+            cache.delete();
+            if (!tmp.renameTo(cache)) {
+                tmp.delete();
+                return false;
+            }
+            return true;
+        } catch (Throwable t) {
+            logDebug("封面压缩失败，回退原图：" + t);
+            return false;
+        } finally {
+            if (scaled != null && scaled != bmp) {
+                scaled.recycle();
+            }
+            if (bmp != null && bmp != scaled) {
+                bmp.recycle();
+            }
+        }
+    }
+
+    /** 一次性清理旧版原图封面缓存（v3.4 及更早留下的 bili-cover/） */
+    private void migrateCoverCacheOnce() {
+        if (coverMigrated) {
+            return;
+        }
+        coverMigrated = true;
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    File old = new File(getCacheDir(), COVER_DIR_OLD);
+                    if (old.isDirectory()) {
+                        int n = deleteTree(old);
+                        logDebug("封面缓存迁移：已清理旧版原图缓存 " + n + " 项（自动重新按压缩尺寸缓存）");
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        }).start();
+    }
+
+    private static volatile boolean coverMigrated = false;
 
     /** 封面加载：本地文件直接用；直读条目走特权通道取 base64 再解码缓存 */
     private void loadBiliCoverAny(final ImageView iv, final BiliItem it) {
@@ -2920,9 +3377,12 @@ public class MainActivity extends Activity {
                     if (dir != null && !dir.isDirectory() && !dir.mkdirs()) {
                         return;
                     }
-                    java.io.FileOutputStream o = new java.io.FileOutputStream(cache);
-                    o.write(bytes);
-                    o.close();
+                    // v3.5：先压成「宽 ≤1080 + JPEG q80」再存，实测单张从 100~570KB 降到 30~55KB
+                    if (!saveCoverCompressed(bytes, cache)) {
+                        java.io.FileOutputStream o = new java.io.FileOutputStream(cache);
+                        o.write(bytes);
+                        o.close();
+                    }
                 } catch (Throwable ignored) {
                     return;
                 }
@@ -2981,14 +3441,40 @@ public class MainActivity extends Activity {
             if (bytes == null || bytes.length < 4) {
                 return null;
             }
-            // 必须是 JPEG（FF D8 开头），防止通道返回错误文本被当成图片缓存
-            if ((bytes[0] & 0xFF) != 0xFF || (bytes[1] & 0xFF) != 0xD8) {
+            // 必须是图片（JPEG/PNG/WebP/GIF/BMP），防止通道返回错误文本被当成图片缓存；
+            // v3.5：B站 部分番剧的 cover.jpg 实际是 PNG（魔数 89 50 4E 47），只认 JPEG 会整条空白
+            if (!looksLikeImage(bytes)) {
                 return null;
             }
             return bytes;
         } catch (Throwable t) {
             return null;
         }
+    }
+
+    /** 图片魔数识别：JPEG / PNG / WebP / GIF / BMP（BitmapFactory 都能解） */
+    private static boolean looksLikeImage(byte[] b) {
+        if (b == null || b.length < 12) {
+            return false;
+        }
+        int b0 = b[0] & 0xFF, b1 = b[1] & 0xFF;
+        if (b0 == 0xFF && b1 == 0xD8) {
+            return true;   // JPEG
+        }
+        if (b0 == 0x89 && b[1] == 'P' && b[2] == 'N' && b[3] == 'G') {
+            return true;   // PNG
+        }
+        if (b0 == 'G' && b[1] == 'I' && b[2] == 'F') {
+            return true;   // GIF
+        }
+        if (b0 == 'R' && b[1] == 'I' && b[2] == 'F' && b[3] == 'F'
+                && b[8] == 'W' && b[9] == 'E' && b[10] == 'B' && b[11] == 'P') {
+            return true;   // WebP
+        }
+        if (b0 == 'B' && b1 == 'M') {
+            return true;   // BMP
+        }
+        return false;
     }
 
     /** 「通道自检」里显示封面读取结果：找到的路径 + base64 长度 + 解码出的字节 */
@@ -3012,6 +3498,325 @@ public class MainActivity extends Activity {
             return path + "\n  解码失败（b64=" + s.trim().length() + "）";
         }
         return path + "\n  b64=" + s.trim().length() + " → " + jpg.length + " 字节 JPEG=是";
+    }
+
+    /** 损坏项：把还存在的 video.m4s / audio.m4s 提取到输出目录（extract 后名带 _video/_audio） */
+    private void doBiliExtractRemaining(final BiliItem it) {
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final StringBuilder okPaths = new StringBuilder();
+                final StringBuilder err = new StringBuilder();
+                try {
+                    new File(OUT_DIR).mkdirs();
+                    String base = safeFileName(it.title) + "_" + ts();
+                    if (it.hasVideo && it.videoPath != null) {
+                        String dst = OUT_DIR + "/" + base + "_video.m4s";
+                        if (copyForExtract(it.videoPath, dst)) {
+                            okPaths.append(dst).append('\n');
+                        } else {
+                            err.append("视频复制失败\n");
+                        }
+                    }
+                    if (it.hasAudio && it.audioPath != null) {
+                        String dst = OUT_DIR + "/" + base + "_audio.m4s";
+                        if (copyForExtract(it.audioPath, dst)) {
+                            okPaths.append(dst).append('\n');
+                        } else {
+                            err.append("音频复制失败\n");
+                        }
+                    }
+                } catch (Throwable t) {
+                    err.append(t).append('\n');
+                }
+                final String out = okPaths.toString().trim();
+                final String e = err.toString().trim();
+                ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (out.length() > 0) {
+                            appendLog("[信息] 提取剩余文件：" + out.replace('\n', '；'));
+                        }
+                        if (e.length() > 0) {
+                            appendLog("[错误] 提取失败：" + e);
+                        }
+                        showResultPanel(out.length() > 0 ? "已提取剩余文件" : "提取失败",
+                                it.title,
+                                (out.length() > 0 ? out.replace("\n", "\n") : "")
+                                        + (e.length() > 0 ? "\n" + e : ""),
+                                new String[]{"知道了"}, null, null);
+                    }
+                });
+            }
+        }).start();
+    }
+
+    /** 复制单个文件：直读条目走特权通道，传统条目直接 Java 复制 */
+    private boolean copyForExtract(String src, String dst) {
+        try {
+            if (src.startsWith("/storage/") || src.startsWith("/sdcard/")) {
+                // 原始缓存路径：走特权通道（root/shizuku/adb）
+                String r = privExec("cp '" + shq(src) + "' '" + shq(dst) + "' && echo OK");
+                if (r != null && r.contains("OK")) {
+                    return true;
+                }
+                // 通道不可用（传统模式）时回退 Java 复制（仅当 App 可读）
+            }
+            java.io.FileInputStream in = new java.io.FileInputStream(src);
+            java.io.FileOutputStream out = new java.io.FileOutputStream(dst);
+            byte[] buf = new byte[64 * 1024];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                out.write(buf, 0, n);
+            }
+            out.close();
+            in.close();
+            return new File(dst).length() > 0;
+        } catch (Throwable t) {
+            logDebug("复制失败 " + src + " → " + dst + "：" + t);
+            return false;
+        }
+    }
+
+    /**
+     * 残损项（缺 entry.json）的预览播放器：
+     * shell 端 ffmpeg 从 video.m4s 转出 60 秒 480p 片段（约 5-10MB），再交给 VideoView 播放，
+     * 配一个可拖动的 SeekBar。片段放在 Download/ffmpeg-gui/.preview/，退出页面即删。
+     */
+    /**
+     * 残损项（缺 entry.json）的预览播放器（v3.5 帧播放版）：
+     * 弹窗窗口是半透明的，SurfaceView/Surface 画面层会被窗口盖住（表现为「有进度条无画面」），
+     * 而本项目构建用的 android.jar 也裁掉了 TextureView/SurfaceView，所以改用最稳的方案：
+     * shell 端 ffmpeg 从 video.m4s 按 2fps 抽 60 秒小图（约 120 张），App 内逐帧显示在 cover 框里，
+     * 进度条按帧索引拖动。无音频（B站缓存预览本来就是画面预览），退出即删。
+     */
+    private void buildBiliPreviewPlayer(LinearLayout card, final android.widget.FrameLayout coverBox,
+                                        final ImageView coverIv, final BiliItem it) {
+        final TextView status = panelMessage("正在生成 60 秒预览帧…（首次约 2~5 秒）");
+        card.addView(status);
+
+        final android.widget.SeekBar sb = new android.widget.SeekBar(this);
+        card.addView(sb);
+        sb.setVisibility(android.view.View.GONE);
+
+        final java.util.List<File> frames = new java.util.ArrayList<File>();
+        final int[] idx = {0};
+        final android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
+        final Runnable[] tick = new Runnable[1];
+
+        final Runnable showFrame = new Runnable() {
+            @Override
+            public void run() {
+                if (idx[0] < 0 || idx[0] >= frames.size() || !coverIv.isAttachedToWindow()) {
+                    return;
+                }
+                new Thread(new Runnable() {
+                    @Override
+                    public void run() {
+                        final android.graphics.Bitmap bmp = decodePreviewFrame(frames.get(idx[0]));
+                        ui.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                if (bmp != null && coverIv.isAttachedToWindow()) {
+                                    coverIv.setImageBitmap(bmp);
+                                }
+                            }
+                        });
+                    }
+                }).start();
+            }
+        };
+
+        tick[0] = new Runnable() {
+            @Override
+            public void run() {
+                if (frames.isEmpty() || !coverIv.isAttachedToWindow()) {
+                    return;
+                }
+                if (idx[0] < frames.size() - 1) {
+                    idx[0]++;
+                    sb.setProgress(idx[0]);
+                    showFrame.run();
+                    h.postDelayed(this, 500);   // 2fps
+                } else {
+                    status.setText("预览播放结束（只生成 60 秒片段）");
+                }
+            }
+        };
+
+        sb.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(android.widget.SeekBar b, int progress, boolean fromUser) {
+                if (fromUser) {
+                    idx[0] = Math.max(0, Math.min(progress, frames.size() - 1));
+                    showFrame.run();
+                }
+            }
+
+            @Override
+            public void onStartTrackingTouch(android.widget.SeekBar b) {
+                h.removeCallbacks(tick[0]);
+            }
+
+            @Override
+            public void onStopTrackingTouch(android.widget.SeekBar b) {
+                h.postDelayed(tick[0], 300);
+            }
+        });
+
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                File dir = new File(getCacheDir(), "bili-preview/f_" + System.currentTimeMillis());
+                if (!dir.isDirectory() && !dir.mkdirs()) {
+                    dir = new File(OUT_DIR + "/.preview/f_" + System.currentTimeMillis());
+                }
+                final File fdir = dir;
+                if (!stageShellFfmpeg()) {
+                    ui.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            status.setText("预览生成失败：shell 端 ffmpeg 不可用");
+                        }
+                    });
+                    return;
+                }
+                final int appUid = android.os.Process.myUid();
+                String cmd = "'" + SHELL_FFMPEG + "' -y -hide_banner -nostdin -loglevel error"
+                        + " -i '" + shq(it.videoPath) + "' -t 60"
+                        + " -vf fps=2,scale=480:-2 -q:v 4 '" + shq(fdir.getAbsolutePath() + "/f_%04d.jpg") + "'"
+                        + " 2>&1; echo PREVIEW_RC=$?"
+                        + "; chmod -R 644 '" + shq(fdir.getAbsolutePath()) + "' 2>/dev/null"
+                        + "; chown -R " + appUid + " '" + shq(fdir.getAbsolutePath()) + "' 2>/dev/null";
+                String res = privExec(cmd);
+                previewFrameDir = fdir;
+                final File[] fs = fdir.listFiles();
+                final boolean ok = fs != null && fs.length > 0
+                        && (res == null || !res.contains("PREVIEW_RC=") || res.contains("PREVIEW_RC=0"));
+                ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (!ok) {
+                            deleteTree(fdir);
+                            previewFrameDir = null;
+                            status.setText("预览生成失败："
+                                    + (res == null ? "通道无返回" : res.trim().replace("\n", " | ")));
+                            return;
+                        }
+                        frames.clear();
+                        java.util.Arrays.sort(fs);
+                        for (File f : fs) {
+                            if (f.isFile() && f.getName().endsWith(".jpg")) {
+                                frames.add(f);
+                            }
+                        }
+                        status.setText("预览已就绪：" + frames.size() + " 帧（2fps，共 60 秒）· 拖动进度条可跳转");
+                        appendLog("[信息] 预览帧：" + fdir.getAbsolutePath()
+                                + " 帧数=" + frames.size());
+                        sb.setMax(Math.max(1, frames.size() - 1));
+                        sb.setProgress(0);
+                        sb.setVisibility(android.view.View.VISIBLE);
+                        idx[0] = 0;
+                        showFrame.run();
+                        h.postDelayed(tick[0], 500);
+                    }
+                });
+            }
+        }).start();
+    }
+
+    /** 解码预览帧（按 cover 框宽度降采样，避免大图占内存） */
+    private static android.graphics.Bitmap decodePreviewFrame(File f) {
+        try {
+            android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options();
+            o.inJustDecodeBounds = true;
+            android.graphics.BitmapFactory.decodeFile(f.getAbsolutePath(), o);
+            int sample = 1;
+            while (o.outWidth / (sample * 2) >= 720) {
+                sample *= 2;
+            }
+            android.graphics.BitmapFactory.Options o2 = new android.graphics.BitmapFactory.Options();
+            o2.inSampleSize = sample;
+            return android.graphics.BitmapFactory.decodeFile(f.getAbsolutePath(), o2);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** 当前预览片段文件（退出页面时删除） */
+    private File previewFile = null;
+    /** 当前预览帧目录（离开页面时删除） */
+    private File previewFrameDir = null;
+
+    private void stopBiliPreview() {
+        File d = previewFrameDir;
+        previewFrameDir = null;
+        if (d != null) {
+            deleteTree(d);
+        }
+        cleanupPreviewFile();
+    }
+
+    private void cleanupPreviewFile() {
+        File f = previewFile;
+        previewFile = null;
+        if (f != null) {
+            f.delete();
+            // /sdcard 上给系统播放器用的副本也一起删
+            new File(OUT_DIR + "/.preview", f.getName()).delete();
+        }
+    }
+
+    /** 启动时清理遗留的预览片段（异常退出时可能残留） */
+    private void cleanupPreviewDir() {
+        try {
+            File dir = new File(OUT_DIR + "/.preview");
+            File[] fs = dir.listFiles();
+            if (fs != null) {
+                for (File f : fs) {
+                    f.delete();
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 清理旧版写在输出文件夹里的日志/中转二进制/属性信息（v3.5 起统一搬到 App 专属目录） */
+    private void cleanupLegacyExternalDirs() {
+        try {
+            new File(OUT_DIR + "/bili-selftest.flag").delete();
+            deleteTree(new File(OUT_DIR + "/Log"));
+            deleteTree(new File(OUT_DIR + "/bin"));
+            deleteTree(new File(OUT_DIR + "/属性信息"));
+            new File(OUT_DIR + "/selftest.txt").delete();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 按「日志保留天数」清理日志；0 = 不自动删除 */
+    private void cleanupOldLogs() {
+        try {
+            int days = prefs == null ? 30 : prefs.getInt("log_keep_days", 30);
+            if (days <= 0) {
+                return;
+            }
+            File dir = new File(logDir());
+            File[] fs = dir.listFiles();
+            if (fs == null) {
+                return;
+            }
+            long cutoff = System.currentTimeMillis() - days * 24L * 3600L * 1000L;
+            int n = 0;
+            for (File f : fs) {
+                if (f.isFile() && f.lastModified() < cutoff && f.delete()) {
+                    n++;
+                }
+            }
+            if (n > 0) {
+                appendLog("[信息] 日志保留 " + days + " 天：已清理 " + n + " 个旧日志");
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     /** 直读条目：从 m4s 头部读编码标签（av01/hvc1/avc1/vp09） */
@@ -3126,8 +3931,8 @@ public class MainActivity extends Activity {
     /** 直读合成的持久日志（App 控制台看不到时用来排查） */
     private void appendDirectMergeLog(String cmd, String res, File out, long costMs) {
         try {
-            new File(LOG_DIR).mkdirs();
-            java.io.File f = new java.io.File(LOG_DIR, "bili-direct-merge.log");
+            new File(logDir()).mkdirs();
+            java.io.File f = new java.io.File(logDir(), "bili-direct-merge.log");
             java.io.FileOutputStream fos = new java.io.FileOutputStream(f, true);
             StringBuilder b = new StringBuilder();
             b.append("=== ").append(ts()).append(" cost=").append(costMs).append("ms ===\n");
@@ -3195,7 +4000,12 @@ public class MainActivity extends Activity {
         LinearLayout card = panelCard(sv);
         final TextView out = panelMessage("正在检测…（root 那条首次可能弹授权）");
         card.addView(out);
-        panelBack(root, null, null);
+        panelBack(root, null, new Runnable() {
+            @Override
+            public void run() {
+                showBiliModePanel();
+            }
+        });
         panelShow(root);
         new Thread(new Runnable() {
             @Override
@@ -3241,20 +4051,36 @@ public class MainActivity extends Activity {
     }
 
     /** 入口：直读 B站 缓存并展示（路径会缓存下来，下次直接进） */
-        private void showBiliCache() {
+    private void showBiliCache() {
+        showBiliCache(0);
+    }
+
+    /** resumePage：扫描完成/显示缓存时停留的页码（刷新时传当前页，避免跳回第 1 页） */
+    private void showBiliCache(final int resumePage) {
         if (!checkReady()) {
             return;
         }
-        if (loadBiliIndex().isEmpty()) {
-            // 第一次读取要过通道、扫两个空间，可能慢一点：状态栏 + 小窗都提示一下
-            setStatus("B站缓存：第一次读取可能较慢，请耐心等待……");
-            toast("第一次读取可能较慢，请耐心等待……");
-            appendLog("[信息] B站缓存：第一次读取，正在扫描缓存目录");
+        final java.util.List<BiliItem> cachedNow = loadBiliIndex();
+        if (cachedNow.isEmpty()) {
+            // 只在真正第一次（从没有缓存、也没提示过）时提醒，避免每次都弹
+            boolean tipShown = prefs != null && prefs.getBoolean("bili_first_tip", false);
+            setStatus("B站缓存：正在读取缓存目录……");
+            if (!tipShown) {
+                toast("第一次读取可能较慢，请耐心等待……");
+                if (prefs != null) {
+                    prefs.edit().putBoolean("bili_first_tip", true).apply();
+                }
+            }
+            appendLog("[信息] B站缓存：正在扫描缓存目录");
+            LinearLayout root = panelRoot("B站缓存", "正在读取缓存目录…");
+            panelCard(root).addView(panelMessage("稍候…"));
+            panelBack(root, null, null);
+            panelShow(root);
+        } else {
+            // 已有索引：先秒开列表，扫描放到后台，扫完再刷新（v3.5 速度优化）
+            showBiliListPanel(cachedNow, resumePage);
+            appendLog("[信息] B站缓存：先显示上次缓存的列表（" + cachedNow.size() + " 个），正在后台刷新…");
         }
-        LinearLayout root = panelRoot("B站缓存", "正在读取缓存目录…");
-        panelCard(root).addView(panelMessage("稍候…"));
-        panelBack(root, null, null);
-        panelShow(root);
         new Thread(new Runnable() {
             @Override
             public void run() {
@@ -3269,26 +4095,26 @@ public class MainActivity extends Activity {
                     });
                     return;
                 }
-                int first = mode;
-                if (first == BILI_MODE_SHIZUKU && ShizukuShell.recentlyFailed()) {
-                    // Shizuku 最近失败过：自动模式下优先走 root，避免每次白等 40 秒
-                    if (hasRoot()) {
-                        first = BILI_MODE_ROOT;
-                        appendLog("[信息] B站缓存：Shizuku 最近失败过，先用 root 通道");
+                final long scanT0 = System.currentTimeMillis();
+                java.util.List<BiliItem> items = null;
+                // 通道失败自动降级：所选 → root → Shizuku → adb（权限高到低）
+                for (int m : biliScanChain(mode)) {
+                    items = scanBiliChannel(m);
+                    if (items != null) {
+                        if (m != mode) {
+                            appendLog("[信息] B站缓存：" + BILI_MODE_NAMES[mode]
+                                    + " 不可用，已改用 " + BILI_MODE_NAMES[m] + " 通道");
+                        }
+                        break;
                     }
                 }
-                java.util.List<BiliItem> items = scanBiliChannel(first);
-                // 自动方式下首选通道失败就换另一条再试一次
-                if (items == null && biliMode() == BILI_MODE_AUTO) {
-                    int alt = first == BILI_MODE_SHIZUKU ? BILI_MODE_ROOT : BILI_MODE_SHIZUKU;
-                    if ((alt == BILI_MODE_ROOT && hasRoot())
-                            || (alt == BILI_MODE_SHIZUKU && shizukuReady())) {
-                        items = scanBiliChannel(alt);
-                    }
+                appendLog("[信息] B站缓存：扫描用时 " + (System.currentTimeMillis() - scanT0) + " ms");
+                if (items != null && !items.isEmpty()) {
+                    saveBiliIndex(items);   // 每次扫描都刷新索引：刷新时逐条重新检测
                 }
                 final java.util.List<BiliItem> found = items;
                 final int usedMode = biliActive;
-                final java.util.List<BiliItem> cached = found == null ? loadBiliIndex() : null;
+                final java.util.List<BiliItem> cached = found == null ? cachedNow : null;
                 ui.post(new Runnable() {
                     @Override
                     public void run() {
@@ -3319,7 +4145,42 @@ public class MainActivity extends Activity {
                         }
                         appendLog("[信息] B站缓存：直读到 " + found.size() + " 个缓存（方式："
                                 + BILI_MODE_NAMES[usedMode] + "，路径已缓存，下次直接进）");
-                        showBiliListPanel(found, 0);
+                        // v3.5：残损项记录 + 控制台逐条输出；弹窗只在“本次新发现”时出现，
+                        // 已提醒过的损坏项不再重复弹（避免每次刷新都打扰）
+                        int broken = countBroken(found);
+                        java.util.Set<String> seen = loadBrokenSeen();
+                        java.util.List<BiliItem> newly = new java.util.ArrayList<BiliItem>();
+                        java.util.Set<String> nowBroken = new java.util.HashSet<String>();
+                        if (broken > 0) {
+                            appendLog("[警告] B站缓存：记录到 " + broken + " 个不完整的项");
+                        }
+                        for (BiliItem x : found) {
+                            if (x.damaged()) {
+                                nowBroken.add(x.dirPath);
+                                boolean isNew = !seen.contains(x.dirPath);
+                                if (isNew) {
+                                    newly.add(x);
+                                }
+                                appendLog("[警告] 损坏" + (isNew ? "（新发现）" : "（已提醒过）")
+                                        + "：" + x.title + "｜缺少 " + x.missingText()
+                                        + "｜" + x.dirPath);
+                            } else if (!x.hasEntry || !x.hasCover) {
+                                appendLog("[警告] 不完整（不影响合成）：" + x.title
+                                        + "｜缺少 " + x.missingText() + "｜" + x.dirPath);
+                            }
+                        }
+                        saveBrokenSeen(nowBroken);
+                        // 刷新后停留在当前页（扫描期间用户可能翻过页，优先 lastBiliPage）
+                        final int keepPage = biliListShown ? lastBiliPage : resumePage;
+                        if (cachedNow.isEmpty() || biliListShown) {
+                            showBiliListPanel(found, keepPage);
+                            if (!cachedNow.isEmpty()) {
+                                toast("已刷新：" + found.size() + " 个缓存");
+                            }
+                        }
+                        if (!newly.isEmpty()) {
+                            showDamagedPanel(newly, broken, found, keepPage);
+                        }
                     }
                 });
             }
@@ -3403,7 +4264,88 @@ public class MainActivity extends Activity {
     }
 
     /** 双栏分页列表 */
+    /** 统计损坏条目（缺 video.m4s 或 audio.m4s；缺 entry/封面只记日志不弹窗） */
+    private static int countBroken(java.util.List<BiliItem> items) {
+        int n = 0;
+        for (BiliItem x : items) {
+            if (x.damaged()) {
+                n++;
+            }
+        }
+        return n;
+    }
+
+    /** 扫描后的残损项弹窗：只列本次新发现的条目（总数也会说明），明细在控制台 */
+    private void showDamagedPanel(final java.util.List<BiliItem> newly, int brokenTotal,
+                                  final java.util.List<BiliItem> allItems, final int page) {
+        biliListShown = false;
+        StringBuilder b = new StringBuilder();
+        int shown = 0;
+        for (BiliItem x : newly) {
+            if (shown >= 5) {
+                break;
+            }
+            b.append("· ").append(x.hasEntry ? x.title : "（无 entry.json）")
+                    .append("：缺少 ").append(x.missingText()).append('\n');
+            shown++;
+        }
+        if (newly.size() > shown) {
+            b.append("…本次新发现还有 ").append(newly.size() - shown).append(" 项，见控制台\n");
+        }
+        b.append("\n本次新发现 ").append(newly.size()).append(" 项，累计不完整 ")
+                .append(brokenTotal).append(" 项。\n");
+        b.append("带红色「⚠损坏」角标的条目无法合成；\n"
+                + "缺 entry 的条目仅显示已有内容。\n"
+                + "（已提醒过的损坏项不会再弹窗）\n"
+                + "刚下载完或文件有变动时，刷新一下可重新检测。");
+        showResultPanel("发现不完整的缓存",
+                "记录到 " + newly.size() + " 个新发现的不完整项，请看控制台输出",
+                b.toString(), new String[]{"知道了"}, null, new PanelAction() {
+                    @Override
+                    public void run(int index) {
+                        showBiliListPanel(allItems, page);
+                    }
+                });
+    }
+
+    /** 已提醒过的损坏项（按条目目录记录，修复后自动从集合里消失） */
+    private java.util.Set<String> loadBrokenSeen() {
+        java.util.Set<String> set = new java.util.HashSet<String>();
+        try {
+            String v = prefs == null ? "" : prefs.getString("bili_broken_seen", "");
+            for (String x : v.split("\n")) {
+                if (x.trim().length() > 0) {
+                    set.add(x.trim());
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return set;
+    }
+
+    private void saveBrokenSeen(java.util.Set<String> set) {
+        if (prefs == null) {
+            return;
+        }
+        try {
+            StringBuilder b = new StringBuilder();
+            for (String x : set) {
+                if (b.length() > 0) {
+                    b.append('\n');
+                }
+                b.append(x);
+            }
+            prefs.edit().putString("bili_broken_seen", b.toString()).apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 列表页当前是否在前台（后台扫描完成时决定要不要自动刷新界面） */
+    private boolean biliListShown = false;
+
     private void showBiliListPanel(final java.util.List<BiliItem> items, final int page) {
+        biliListShown = true;
+        migrateCoverCacheOnce();   // v3.5：一次性清掉旧版未压缩的封面缓存
         final int pages = Math.max(1, (items.size() + BILI_PAGE_SIZE - 1) / BILI_PAGE_SIZE);
         final int cur = Math.max(0, Math.min(page, pages - 1));
         lastBiliItems = items;
@@ -3508,18 +4450,11 @@ public class MainActivity extends Activity {
         bRefresh.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                showBiliCache();
+                showBiliCache(lastBiliPage);   // 刷新后停在本页
             }
         });
         extra.addView(bRefresh);
-        Button bManual = panelButton("选文件合成", R.drawable.bg_btn_muted, R.attr.cBtnMutedText);
-        bManual.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                doBiliStart();
-            }
-        });
-        extra.addView(bManual);
+        // 直读模式下不再提供「选文件合成」：避免让用户分心（传统方式入口在访问方式页里）
 
         panelBack(root, null, null);
         panelShow(root);
@@ -3574,8 +4509,19 @@ public class MainActivity extends Activity {
         coverBox.addView(iv);
         loadBiliCoverAny(iv, it);
 
+        // 左下角角标行：双开版（如有）+ 源文件缺失（红色，如有）
+        android.widget.LinearLayout badgeRow = new android.widget.LinearLayout(this);
+        badgeRow.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+        badgeRow.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        android.widget.FrameLayout.LayoutParams rlp = new android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
+                android.widget.FrameLayout.LayoutParams.WRAP_CONTENT);
+        rlp.gravity = android.view.Gravity.BOTTOM | android.view.Gravity.START;
+        rlp.setMargins(dp(4), 0, 0, dp(4));
+        badgeRow.setLayoutParams(rlp);
+        coverBox.addView(badgeRow);
         if (it.space == 999) {
-            // 双开空间角标：两个重叠圆角方块（系统双开标志的简化画法）+ 999
+            // 双开空间角标：两个重叠圆角方块（系统双开标志的简化画法）+「双开版」
             android.widget.LinearLayout badge = new android.widget.LinearLayout(this);
             badge.setOrientation(android.widget.LinearLayout.HORIZONTAL);
             badge.setGravity(android.view.Gravity.CENTER_VERTICAL);
@@ -3587,22 +4533,48 @@ public class MainActivity extends Activity {
             dualIcon.setLayoutParams(new android.widget.LinearLayout.LayoutParams(dp(10), dp(10)));
             badge.addView(dualIcon);
             android.widget.TextView spaceTv = new android.widget.TextView(this);
-            spaceTv.setText("999");
+            spaceTv.setText("双开版");
             spaceTv.setTextSize(7);
             spaceTv.setTextColor(0xFFFFFFFF);
             spaceTv.setPadding(dp(2), 0, 0, 0);
             badge.addView(spaceTv);
-            android.widget.FrameLayout.LayoutParams blp = new android.widget.FrameLayout.LayoutParams(
-                    android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
-                    android.widget.FrameLayout.LayoutParams.WRAP_CONTENT);
-            blp.gravity = android.view.Gravity.BOTTOM | android.view.Gravity.START;
-            blp.setMargins(dp(4), 0, 0, dp(4));
+            android.widget.LinearLayout.LayoutParams blp =
+                    new android.widget.LinearLayout.LayoutParams(
+                            android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
+                            android.widget.LinearLayout.LayoutParams.WRAP_CONTENT);
+            blp.setMargins(0, 0, dp(3), 0);
             badge.setLayoutParams(blp);
-            coverBox.addView(badge);
+            badgeRow.addView(badge);
+        }
+        if (it.damaged()) {
+            TextView err = new TextView(this);
+            // \u26A0\uFE0E：警告符号 + 文本样式选择符，避免被渲染成彩色 emoji
+            err.setText("\u26A0\uFE0E损坏");
+            err.setTextSize(7);
+            err.setTextColor(0xFFFFFFFF);
+            err.setBackgroundResource(R.drawable.bg_badge_error);
+            int ep = dp(3);
+            err.setPadding(ep, ep / 2, ep, ep / 2);
+            badgeRow.addView(err);
+        }
+
+        // 封面框内的兜底文字：缺 entry 或没有封面时给出可读提示，而不是一块白框
+        if (!it.hasEntry || !it.hasCover) {   // 缺 entry/封面：封面框给占位文字（不是红角标）
+            TextView ph = new TextView(this);
+            ph.setText("该内容不存在或已损坏");
+            ph.setTextSize(9);
+            ph.setTextColor(0xFF888888);
+            android.widget.FrameLayout.LayoutParams plp =
+                    new android.widget.FrameLayout.LayoutParams(
+                            android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
+                            android.widget.FrameLayout.LayoutParams.WRAP_CONTENT);
+            plp.gravity = android.view.Gravity.CENTER;
+            ph.setLayoutParams(plp);
+            coverBox.addView(ph);
         }
 
         TextView tv = new TextView(this);
-        tv.setText(it.title);
+        tv.setText(it.hasEntry ? it.title : "该内容不存在或已损坏");
         tv.setTextSize(11);
         tv.setTextColor(tp(R.attr.cTextMain));
         tv.setMaxLines(2);
@@ -3685,22 +4657,78 @@ public class MainActivity extends Activity {
 
     /** 预览页：封面 + 信息 + 两种合并方式（附时间与兼容性对比） */
     private void showBiliPreview(final java.util.List<BiliItem> items, final BiliItem it, final int page) {
-        LinearLayout root = panelRoot("缓存预览", it.title);
+        biliListShown = false;
+        LinearLayout root = panelRoot("缓存预览", it.hasEntry ? it.title : "该内容不存在或已损坏");
         LinearLayout card = panelCard(root);
 
+        // cover 框：既能显示封面，也能复用成播放器画面（不额外加高弹窗）
+        android.widget.FrameLayout coverBox = new android.widget.FrameLayout(this);
+        coverBox.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(150)));
+        card.addView(coverBox);
         ImageView iv = new ImageView(this);
-        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(150));
-        iv.setLayoutParams(ilp);
+        iv.setLayoutParams(new android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT));
         iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
         iv.setBackgroundResource(R.drawable.bg_cover_round);
         iv.setClipToOutline(true);
-        card.addView(iv);
+        coverBox.addView(iv);
         loadBiliCoverAny(iv, it);
 
         final TextView info = panelMessage(biliItemInfoText(it, false));
         card.addView(info);
         panelGap(dp(2));
+
+        // ---- 损坏项（缺 video/audio）：合成按钮换成「提取剩余文件」 ----
+        if (it.damaged()) {
+            final boolean hasV = it.hasVideo;
+            final boolean hasA = it.hasAudio;
+            String exist = hasV ? "视频" : (hasA ? "音频" : "无");
+            String existLine;
+            if (!hasV && !hasA) {
+                existLine = "当前存在：无\n视频和音频都不存在，没有可提取的内容。";
+            } else if (hasV) {
+                existLine = "当前存在：视频\n音频轨道已缺失，无法恢复；只能提取还存在的视频。";
+            } else {
+                existLine = "当前存在：音频\n视频轨道已缺失，无法恢复；只能提取还存在的音频。";
+            }
+            card.addView(panelMessage(existLine));
+            LinearLayout rowE = panelRow(card);
+            final Button bExtract = panelButton("提取剩余文件",
+                    (hasV || hasA) ? R.drawable.bg_btn_primary : R.drawable.bg_btn_muted,
+                    (hasV || hasA) ? R.attr.cBtnPrimaryText : R.attr.cBtnMutedText);
+            if (!hasV && !hasA) {
+                bExtract.setAlpha(0.5f);
+            }
+            bExtract.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    if (!hasV && !hasA) {
+                        showResultPanel("无法提取", it.title,
+                                "视频（video.m4s）和音频（audio.m4s）都不存在，\n"
+                                        + "这条缓存没有可提取的内容。\n\n请重新下载该缓存。",
+                                new String[]{"知道了"}, null, null);
+                        return;
+                    }
+                    doBiliExtractRemaining(it);
+                }
+            });
+            rowE.addView(bExtract);
+            panelBack(root, null, new Runnable() {
+                @Override
+                public void run() {
+                    showBiliListPanel(items, page);
+                }
+            });
+            panelShow(root);
+            return;
+        }
+
+        // ---- 缺 entry.json：只有源文件，在 cover 框里播 60 秒预览 ----
+        if (!it.hasEntry) {
+            buildBiliPreviewPlayer(card, coverBox, iv, it);
+        }
 
         // 两个合并方式：-c 流合并（快）用高对比度，转 H.264（稳）用低对比度
         final boolean[] transcodable = {true};
@@ -3735,6 +4763,7 @@ public class MainActivity extends Activity {
         panelBack(root, null, new Runnable() {
             @Override
             public void run() {
+                stopBiliPreview();
                 showBiliListPanel(items, page);
             }
         });
@@ -4015,7 +5044,9 @@ public class MainActivity extends Activity {
                     File listFile = new File(getCacheDir(), "concat_list.txt");
                     OutputStreamWriter w = new OutputStreamWriter(new FileOutputStream(listFile), "UTF-8");
                     for (String p : paths) {
-                        String esc = p.replace("'", "'\\''");
+                        // 换行/回车会把 concat 列表撑出多余条目，先抹掉
+                        String clean = p.replace("\n", " ").replace("\r", " ");
+                        String esc = clean.replace("'", "'\\''");
                         w.write("file '" + esc + "'\n");
                     }
                     w.close();
@@ -4321,7 +5352,7 @@ public class MainActivity extends Activity {
     private void startLogFile(String tag) {
         closeLogFile();
         try {
-            File dir = new File(LOG_DIR);
+            File dir = new File(logDir());
             dir.mkdirs();
             File f = new File(dir, tag + "_" + ts() + ".log");
             logWriter = new java.io.OutputStreamWriter(new FileOutputStream(f), "UTF-8");
@@ -4448,11 +5479,19 @@ public class MainActivity extends Activity {
 
     private Uri shareUri(File f) {
         try {
-            String base = new File(OUT_DIR).getCanonicalPath();
             String path = f.getCanonicalPath();
-            String rel = path.startsWith(base + File.separator)
-                    ? path.substring(base.length() + 1) : f.getName();
-            return Uri.parse("content://" + ShareProvider.AUTHORITY + "/" + Uri.encode(rel, "/"));
+            // 输出目录：直接相对路径；私有导出目录：加 export/ 前缀（ShareProvider 只读映射）
+            String base = new File(OUT_DIR).getCanonicalPath();
+            if (path.startsWith(base + File.separator)) {
+                String rel = path.substring(base.length() + 1);
+                return Uri.parse("content://" + ShareProvider.AUTHORITY + "/" + Uri.encode(rel, "/"));
+            }
+            String exp = new File(getCacheDir(), "export").getCanonicalPath();
+            if (path.startsWith(exp + File.separator)) {
+                String rel = "export/" + path.substring(exp.length() + 1);
+                return Uri.parse("content://" + ShareProvider.AUTHORITY + "/" + Uri.encode(rel, "/"));
+            }
+            return Uri.parse("content://" + ShareProvider.AUTHORITY + "/" + Uri.encode(f.getName(), "/"));
         } catch (Exception e) {
             return Uri.fromFile(f);
         }
@@ -4566,7 +5605,7 @@ public class MainActivity extends Activity {
         String line = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date())
                 + "  " + s;
         try {
-            File d = new File(LOG_DIR);
+            File d = new File(logDir());
             if (!d.exists()) {
                 d.mkdirs();
             }
@@ -5048,7 +6087,7 @@ public class MainActivity extends Activity {
     private static long autoUpdateStartedAt = 0;
 
     private void maybeAutoUpdate() {
-        final File apk = new File(OUT_DIR + "/auto-update.apk");
+        final File apk = new File(extFilesDir() + "/update/auto-update.apk");
         if (!apk.isFile() || apk.length() < 1024 * 1024) {
             return;
         }
@@ -5058,24 +6097,125 @@ public class MainActivity extends Activity {
         }
         autoUpdateStartedAt = now;
         final String apkPath = apk.getAbsolutePath();
-        final String logPath = LOG_DIR + "/auto-update.log";
+        final String logPath = logDir() + "/auto-update.log";
         new Thread(new Runnable() {
             @Override
             public void run() {
                 try {
-                    String cmd = "mkdir -p '" + LOG_DIR + "'; "
-                            + "echo \"== auto-update\" > '" + logPath + "'; "
-                            + "pm install -r '" + shq(apkPath) + "' >> '" + logPath + "' 2>&1; "
-                            + "echo \"PM_RC=$?\" >> '" + logPath + "'; "
-                            + "grep -q Success '" + logPath + "' && rm -f '" + shq(apkPath) + "'; "
-                            + "am start -n com.gui_ffmpeg.synchron/.MainActivity >> '" + logPath + "' 2>&1; "
-                            + "echo DONE >> '" + logPath + "'";
+                    // 安全（v3.5）：源目录其他应用可写，先复制到 App 私有目录再校验，
+                    // 校验和安装用同一个不可变文件，消除 TOCTOU；同时要求同包+同签名集+版本更高。
+                    File priv = new File(getFilesDir(), "update-install.apk");
+                    File tmp = new File(getFilesDir(), "update-install.part");
+                    tmp.delete();
+                    java.io.FileInputStream in = new java.io.FileInputStream(apk);
+                    java.io.FileOutputStream out = new java.io.FileOutputStream(tmp);
+                    byte[] buf = new byte[64 * 1024];
+                    int n;
+                    while ((n = in.read(buf)) > 0) {
+                        out.write(buf, 0, n);
+                    }
+                    out.close();
+                    in.close();
+                    priv.delete();
+                    if (!tmp.renameTo(priv)) {
+                        tmp.delete();
+                        logError("自动更新失败：无法保存安装副本");
+                        return;
+                    }
+                    String why = verifyUpdateApk(priv);
+                    if (why != null) {
+                        logError("自动更新已拒绝：" + why + "，已删除该文件");
+                        priv.delete();
+                        apk.delete();
+                        return;
+                    }
+                    String privPath = priv.getAbsolutePath();
+                    String cmd = "mkdir -p '" + shq(logDir()) + "'; "
+                            + "echo \"== auto-update\" > '" + shq(logPath) + "'; "
+                            + "pm install -r '" + shq(privPath) + "' >> '" + shq(logPath) + "' 2>&1; "
+                            + "echo \"PM_RC=$?\" >> '" + shq(logPath) + "'; "
+                            + "grep -q Success '" + shq(logPath) + "' && rm -f '" + shq(privPath) + "' '" + shq(apkPath) + "'; "
+                            + "am start -n com.gui_ffmpeg.synchron/.MainActivity >> '" + shq(logPath) + "' 2>&1; "
+                            + "echo DONE >> '" + shq(logPath) + "'";
                     execSu(cmd);
                 } catch (Throwable t) {
                     logError("自动更新异常：" + t);
                 }
             }
         }).start();
+    }
+
+    /**
+     * 校验 auto-update.apk 是否可信。
+     * 返回 null 表示通过；否则返回拒绝原因（中文，写日志用）。
+     */
+    private String verifyUpdateApk(File apk) {
+        try {
+            android.content.pm.PackageManager pm = getPackageManager();
+            int flag;
+            if (android.os.Build.VERSION.SDK_INT >= 28) {
+                flag = android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES;
+            } else {
+                flag = android.content.pm.PackageManager.GET_SIGNATURES;
+            }
+            android.content.pm.PackageInfo cur = pm.getPackageInfo(getPackageName(), flag);
+            java.util.Set<String> curSigs = signerHashes(cur);
+            if (curSigs.isEmpty()) {
+                return "无法读取当前安装包签名";
+            }
+            android.content.pm.PackageInfo pi = pm.getPackageArchiveInfo(apk.getAbsolutePath(), flag);
+            if (pi == null || pi.packageName == null) {
+                return "不是有效的 APK";
+            }
+            if (!getPackageName().equals(pi.packageName)) {
+                return "包名不是本应用（" + pi.packageName + "）";
+            }
+            if (pi.versionCode <= cur.versionCode) {
+                return "版本号不比当前新（" + pi.versionCode + " <= " + cur.versionCode + "）";
+            }
+            java.util.Set<String> newSigs = signerHashes(pi);
+            if (newSigs.isEmpty() || !newSigs.equals(curSigs)) {
+                return "签名与已安装版本不一致";
+            }
+            return null;
+        } catch (Throwable t) {
+            return "解析失败：" + t;
+        }
+    }
+
+    /** 取某个 PackageInfo 的签名证书 SHA-256 集合（API28+ 用 SigningInfo） */
+    private java.util.Set<String> signerHashes(android.content.pm.PackageInfo pi) {
+        java.util.Set<String> out = new java.util.HashSet<String>();
+        try {
+            if (pi == null) {
+                return out;
+            }
+            if (android.os.Build.VERSION.SDK_INT >= 28) {
+                android.content.pm.SigningInfo si = pi.signingInfo;
+                if (si != null) {
+                    android.content.pm.Signature[] arr = si.hasMultipleSigners()
+                            ? si.getApkContentsSigners() : si.getSigningCertificateHistory();
+                    if (arr != null) {
+                        for (android.content.pm.Signature sg : arr) {
+                            String h = sha256Of(sg.toByteArray());
+                            if (h != null) {
+                                out.add(h);
+                            }
+                        }
+                    }
+                }
+            }
+            if (out.isEmpty() && pi.signatures != null) {
+                for (android.content.pm.Signature sg : pi.signatures) {
+                    String h = sha256Of(sg.toByteArray());
+                    if (h != null) {
+                        out.add(h);
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return out;
     }
 
     private Runnable toMore() {
@@ -5149,7 +6289,7 @@ public class MainActivity extends Activity {
     /** 「更多」页面：与首页同一套圆角卡片 + 按钮 */
     private void showMorePanel() {
         final AlertDialog[] ref = new AlertDialog[1];
-        LinearLayout root = panelRoot("更多", "外观 / 日志与反馈 / 检查更新 / 关于");
+        LinearLayout root = panelRoot("更多", "外观 / 日志与反馈 / 存储与缓存 / 关于");
         LinearLayout card = panelCard(root);
 
         LinearLayout row1 = panelRow(card);
@@ -5172,14 +6312,15 @@ public class MainActivity extends Activity {
         row1.addView(bLog);
 
         LinearLayout row2 = panelRow(card);
-        Button bUpdate = panelButton("检查更新", R.drawable.bg_btn_muted, R.attr.cBtnMutedText);
-        bUpdate.setOnClickListener(new View.OnClickListener() {
+        // v3.5：「关于」里已有「检查更新」，这里不再重复，换成存储与缓存（统计 + 输出文件 + 快捷入口）
+        Button bStore = panelButton("存储与缓存", R.drawable.bg_btn_muted, R.attr.cBtnMutedText);
+        bStore.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                checkUpdate(true, toMore());
+                showStoragePanel();
             }
         });
-        row2.addView(bUpdate);
+        row2.addView(bStore);
         Button bAbout = panelButton("关于", R.drawable.bg_btn_muted, R.attr.cBtnMutedText);
         bAbout.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -5191,6 +6332,166 @@ public class MainActivity extends Activity {
 
         panelBack(root, ref, null);
         ref[0] = panelShow(root);
+    }
+
+    /** 卡片内可换行信息文本（存储统计用） */
+    private TextView panelInfo(LinearLayout card) {
+        TextView tv = new TextView(this);
+        tv.setTextSize(12);
+        tv.setLineSpacing(0, 1.25f);
+        tv.setTextColor(tp(R.attr.cTextMain));
+        tv.setPadding(dp(8), dp(6), dp(8), dp(6));
+        card.addView(tv);
+        return tv;
+    }
+
+    /**
+     * 存储与缓存（v3.5）：
+     * 1) 应用内占用：内置 ffmpeg / 封面缓存 / 日志 / 中转副本
+     * 2) 输出目录：总大小、文件数、按大小排前 5
+     * 3) 快捷入口：打开输出文件夹、清理封面缓存、刷新
+     * 目录遍历全部放后台线程，避免主线程 IO 卡顿。
+     */
+    private void showStoragePanel() {
+        final AlertDialog[] ref = new AlertDialog[1];
+        LinearLayout root = panelRoot("存储与缓存", "占用统计 / 输出文件 / 快捷入口");
+        LinearLayout card = panelCard(root);
+        final TextView tvOverview = panelInfo(card);
+        tvOverview.setText("正在统计…");
+        LinearLayout card2 = panelCard(root);
+        final TextView tvFiles = panelInfo(card2);
+        tvFiles.setText("正在统计输出文件…");
+
+        LinearLayout row1 = panelRow(card2);
+        Button bOpen = panelButton("打开输出文件夹", R.drawable.bg_btn_muted, R.attr.cBtnMutedText);
+        bOpen.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openOutputFolder();
+            }
+        });
+        row1.addView(bOpen);
+        Button bClean = panelButton("清理封面缓存", R.drawable.bg_btn_muted, R.attr.cBtnMutedText);
+        bClean.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                int n = deleteTree(new File(getCacheDir(), COVER_DIR))
+                        + deleteTree(new File(getCacheDir(), COVER_DIR_OLD));
+                biliCoverCache.evictAll();
+                toast("已清理封面缓存 " + n + " 项");
+                showStoragePanel();
+            }
+        });
+        row1.addView(bClean);
+
+        refreshStorageAsync(tvOverview, tvFiles);
+        panelBack(root, ref, toMore());
+        ref[0] = panelShow(root);
+    }
+
+    /** 后台统计存储占用并回填两个文本块 */
+    private void refreshStorageAsync(final TextView tvOverview, final TextView tvFiles) {
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final StringBuilder ov = new StringBuilder();
+                final StringBuilder fl = new StringBuilder();
+                try {
+                    long ffg = ffmpegBin == null ? 0 : ffmpegBin.length();
+                    File coverDir = new File(getCacheDir(), COVER_DIR);
+                    File coverOld = new File(getCacheDir(), COVER_DIR_OLD);
+                    long coverBytes = dirBytes(coverDir) + dirBytes(coverOld);
+                    int coverN = countFiles(coverDir) + countFiles(coverOld);
+                    long logBytes = dirBytes(new File(logDir()));
+                    int logN = countFiles(new File(logDir()));
+                    File shared = new File(sharedBinPath());
+                    long sharedBytes = shared.isFile() ? shared.length() : 0;
+
+                    ov.append("数据目录：").append(extFilesDir()).append('\n');
+                    ov.append("内置 ffmpeg：").append(human(ffg)).append('\n');
+                    ov.append("封面缓存：").append(human(coverBytes))
+                            .append("（").append(coverN).append(" 张，已压缩）\n");
+                    ov.append("日志：").append(human(logBytes))
+                            .append("（").append(logN).append(" 个文件）\n");
+                    ov.append("shell 中转副本：").append(sharedBytes > 0 ? human(sharedBytes) : "无");
+                    if (sharedBytes > 0) {
+                        ov.append("（合成时自动重建）");
+                    }
+
+                    // 输出目录：只统计顶层文件，避免递归进子目录
+                    File outDir = new File(OUT_DIR);
+                    File[] fs = outDir.listFiles();
+                    java.util.List<File> media = new java.util.ArrayList<File>();
+                    long outBytes = 0;
+                    if (fs != null) {
+                        for (File f : fs) {
+                            if (!f.isFile()) {
+                                continue;
+                            }
+                            outBytes += f.length();
+                            String n = f.getName().toLowerCase(java.util.Locale.US);
+                            for (String e : VIDEO_EXT) {
+                                if (n.endsWith(e)) {
+                                    media.add(f);
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    fl.append("输出目录：").append(human(outBytes))
+                            .append("（视频 ").append(media.size()).append(" 个）\n");
+                    java.util.Collections.sort(media, new java.util.Comparator<File>() {
+                        @Override
+                        public int compare(File a, File b) {
+                            return Long.compare(b.length(), a.length());
+                        }
+                    });
+                    if (media.isEmpty()) {
+                        fl.append("\n还没有输出文件。");
+                    } else {
+                        fl.append("\n最大的文件：\n");
+                        int n = Math.min(5, media.size());
+                        for (int i = 0; i < n; i++) {
+                            File f = media.get(i);
+                            fl.append(i + 1).append(". ").append(f.getName())
+                                    .append("  ").append(human(f.length())).append('\n');
+                        }
+                        if (media.size() > n) {
+                            fl.append("…还有 ").append(media.size() - n).append(" 个，点「打开输出文件夹」查看");
+                        }
+                    }
+                } catch (Throwable t) {
+                    ov.append("统计失败：").append(t);
+                }
+                ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        tvOverview.setText(ov.toString());
+                        tvFiles.setText(fl.toString());
+                    }
+                });
+            }
+        }).start();
+    }
+
+    /** 目录内所有文件的字节数合计（不递归子目录） */
+    private static long dirBytes(File dir) {
+        File[] fs = dir.listFiles();
+        long n = 0;
+        if (fs != null) {
+            for (File f : fs) {
+                if (f.isFile()) {
+                    n += f.length();
+                }
+            }
+        }
+        return n;
+    }
+
+    /** 目录内文件数（不递归子目录） */
+    private static int countFiles(File dir) {
+        File[] fs = dir.listFiles();
+        return fs == null ? 0 : fs.length;
     }
 
     /** 外观：浅色/深色一行，跟随系统整行（与第一行等宽），当前项标「（当前）」 */
@@ -5261,32 +6562,258 @@ public class MainActivity extends Activity {
 
     /** 「日志与反馈」（同款面板） */
     private void showLogMenu() {
-        String[] labels = {
+        final AlertDialog[] ref = new AlertDialog[1];
+        LinearLayout root = panelRoot("日志与反馈", "采集 / 分级 / 打包 / 保留天数 / 清空");
+        LinearLayout card = panelCard(root);
+
+        LinearLayout row1 = panelRow(card);
+        final Button bLevel = panelButton(
                 sCapturing ? "日志分级（锁定：调试）" : "日志分级：" + LOG_LEVEL_NAMES[logLevel],
-                sCapturing ? "结束采集调试信息" : "采集调试信息",
-                "打包并反馈",
-                "清空控制台日志"
-        };
-        showActionsPanel("日志与反馈", "采集 / 分级 / 打包 / 清空", labels, toMore(), new PanelAction() {
+                R.drawable.bg_btn_muted, R.attr.cBtnMutedText);
+        bLevel.setOnClickListener(new View.OnClickListener() {
             @Override
-            public void run(int which) {
-                if (which == 0) {
-                    showLevelPicker();
-                } else if (which == 1) {
-                    if (sCapturing) {
-                        stopCapture();
-                    } else {
-                        startCapture();
-                    }
-                    showLogMenu();
-                } else if (which == 2) {
-                    showPackageDialog();
+            public void onClick(View v) {
+                if (sCapturing) {
+                    toast("采集调试信息期间日志固定在「调试」级别");
+                    return;
+                }
+                showLevelPopup(bLevel);
+            }
+        });
+        row1.addView(bLevel);
+        Button bCap = panelButton(sCapturing ? "结束采集调试信息" : "采集调试信息",
+                R.drawable.bg_btn_muted, R.attr.cBtnMutedText);
+        bCap.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (sCapturing) {
+                    stopCapture();
                 } else {
-                    clearConsole();
-                    showLogMenu();
+                    startCapture();
+                }
+                showLogMenu();
+            }
+        });
+        row1.addView(bCap);
+
+        LinearLayout row2 = panelRow(card);
+        Button bPkg = panelButton("打包并反馈", R.drawable.bg_btn_muted, R.attr.cBtnMutedText);
+        bPkg.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showPackageDialog();
+            }
+        });
+        row2.addView(bPkg);
+        final Button bKeep = panelButton(keepDaysLabel(), R.drawable.bg_btn_muted,
+                R.attr.cBtnMutedText);
+        bKeep.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showLogKeepPopup(bKeep);
+            }
+        });
+        row2.addView(bKeep);
+
+        LinearLayout row3 = panelRow(card);
+        Button bClearConsole = panelButton("清空控制台日志", R.drawable.bg_btn_muted,
+                R.attr.cBtnMutedText);
+        bClearConsole.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                clearConsole();
+                showLogMenu();
+            }
+        });
+        row3.addView(bClearConsole);
+        Button bClearAll = panelButton("清空应用日志", R.drawable.bg_btn_danger,
+                R.attr.cBtnDangerText);
+        bClearAll.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showClearLogsConfirm();
+            }
+        });
+        row3.addView(bClearAll);
+
+        panelBack(root, ref, toMore());
+        ref[0] = panelShow(root);
+    }
+
+    /** 日志保留标签 */
+    private String keepDaysLabel() {
+        int d = prefs == null ? 30 : prefs.getInt("log_keep_days", 30);
+        return "日志保留：" + (d <= 0 ? "不自动删除" : d + " 天");
+    }
+
+    /** 一级内联可选项回调 */
+    private interface InlinePick {
+        void onPick(int index);
+    }
+
+    /**
+     * 一级内联可选项：锚在按钮旁的圆角弹层（自绘，风格与应用一致）。
+     * items 已含 "✓ " 前缀；宽度自适应，最多 5 项。
+     */
+    private void showInlineOptions(View anchor, final String[] items, final InlinePick pick) {
+        boolean dark = ThemeUtil.isDark(this);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        android.graphics.drawable.GradientDrawable bg =
+                new android.graphics.drawable.GradientDrawable();
+        bg.setColor(dark ? 0xFF2C2C2E : 0xFFFFFFFF);
+        bg.setCornerRadius(dp(14));
+        bg.setStroke(dp(1), dark ? 0x33FFFFFF : 0x14000000);
+        box.setBackground(bg);
+        int p = dp(6);
+        box.setPadding(p, p, p, p);
+        final android.widget.PopupWindow pw = new android.widget.PopupWindow(box,
+                dp(190), android.view.ViewGroup.LayoutParams.WRAP_CONTENT, true);
+        pw.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0x00000000));
+        pw.setOutsideTouchable(true);
+        pw.setElevation(dp(10));
+        for (int i = 0; i < items.length; i++) {
+            TextView tv = new TextView(this);
+            tv.setText(items[i]);
+            tv.setTextSize(13);
+            tv.setTextColor(dark ? 0xFFEDEDED : 0xFF202124);
+            tv.setPadding(dp(12), dp(10), dp(12), dp(10));
+            final int idx = i;
+            tv.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    pw.dismiss();
+                    pick.onPick(idx);
+                }
+            });
+            box.addView(tv);
+        }
+        pw.showAsDropDown(anchor, 0, dp(4));
+    }
+
+    /** 日志保留天数：一级内联可选项 */
+    private void showLogKeepPopup(final View anchor) {
+        final int[] opts = {7, 15, 30, 90, 0};
+        int cur = prefs == null ? 30 : prefs.getInt("log_keep_days", 30);
+        String[] items = new String[opts.length];
+        String[] names = {"保留 7 天", "保留 15 天", "保留 30 天", "保留 90 天", "不自动删除"};
+        for (int i = 0; i < opts.length; i++) {
+            items[i] = (opts[i] == cur ? "✓ " : "") + names[i];
+        }
+        showInlineOptions(anchor, items, new InlinePick() {
+            @Override
+            public void onPick(int index) {
+                int days = opts[index];
+                if (prefs != null) {
+                    prefs.edit().putInt("log_keep_days", days).apply();
+                }
+                cleanupOldLogs();
+                toast(days <= 0 ? "日志不再自动删除" : "日志保留 " + days + " 天");
+                if (anchor instanceof Button) {
+                    ((Button) anchor).setText(keepDaysLabel());
                 }
             }
         });
+    }
+
+    /** 日志分级：一级内联可选项 */
+    private void showLevelPopup(View anchor) {
+        String[] items = new String[LOG_LEVEL_NAMES.length];
+        for (int i = 0; i < items.length; i++) {
+            items[i] = (i == logLevel ? "✓ " : "") + LOG_LEVEL_NAMES[i];
+        }
+        showInlineOptions(anchor, items, new InlinePick() {
+            @Override
+            public void onPick(int index) {
+                logLevel = index;
+                if (prefs != null) {
+                    prefs.edit().putInt("log_level", index).apply();
+                }
+                toast("日志分级：" + LOG_LEVEL_NAMES[index]);
+                showLogMenu();
+            }
+        });
+    }
+
+    /** 清空应用日志：二级确认页（清除=红色高对比整行；取消=主题色高对比） */
+    private void showClearLogsConfirm() {
+        final AlertDialog[] ref = new AlertDialog[1];
+        LinearLayout root = panelRoot("清空应用日志", "此操作不可恢复");
+        LinearLayout card = panelCard(root);
+        final TextView info = panelMessage("正在统计日志…");
+        card.addView(info);
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                int n = 0;
+                long bytes = 0;
+                try {
+                    File dir = new File(logDir());
+                    File[] fs = dir.listFiles();
+                    if (fs != null) {
+                        for (File f : fs) {
+                            if (f.isFile()) {
+                                n++;
+                                bytes += f.length();
+                            }
+                        }
+                    }
+                } catch (Throwable ignored) {
+                }
+                final int fn = n;
+                final long fb = bytes;
+                ui.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (info.isAttachedToWindow()) {
+                            info.setText("将删除日志目录下 " + fn + " 个文件（" + human(fb) + "）："
+                                    + "自检、崩溃、采集、运行日志与属性信息。\n\n"
+                                    + "输出视频、封面缓存不受影响；清空后不可恢复。");
+                        }
+                    }
+                });
+            }
+        }).start();
+
+        // 排版稀疏、窗口加高：防止误触
+        card.addView(panelGap(dp(18)));
+        LinearLayout rowOk = panelRow(card);
+        Button bOk = panelButton("清除", R.drawable.bg_btn_danger_hi, R.attr.cBtnPrimaryText);
+        bOk.setTextColor(0xFFFFFFFF);   // 红色实心 + 白字，高对比（尺寸沿用统一按钮）
+        bOk.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                int n = clearAllAppLogs();
+                toast("已清空应用日志（" + n + " 个文件）");
+                appendLog("[信息] 已清空应用日志：" + n + " 个文件");
+                showLogMenu();
+            }
+        });
+        rowOk.addView(bOk);
+
+        card.addView(panelGap(dp(16)));
+        // 底部「取消」：原「返回」位置，换成高对比主题色
+        LinearLayout rowCancel = panelRow(root);
+        Button bCancel = panelButton("取消", R.drawable.bg_btn_primary, R.attr.cBtnPrimaryText);
+        bCancel.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showLogMenu();
+            }
+        });
+        rowCancel.addView(bCancel);
+        ref[0] = panelShow(root);
+    }
+
+    /** 清空日志目录下的所有文件与属性信息，返回删除数量 */
+    private int clearAllAppLogs() {
+        int n = 0;
+        try {
+            n += deleteTree(new File(logDir()));
+            n += deleteTree(new File(infoDir()));
+        } catch (Throwable ignored) {
+        }
+        return n;
     }
 
     /** 打开邮件应用（mailto 快捷方式，无附件） */
@@ -5340,7 +6867,7 @@ public class MainActivity extends Activity {
                 .format(new Date())).append('\n');
         if (zipName != null) {
             b.append("\n【附件】\n已附带调试包：").append(zipName).append('\n');
-            b.append("（若附件未自动带上，请在输出目录 反馈/ 下找到该 zip 手动添加）\n");
+            b.append("（若附件未自动带上，可在系统分享面板里选「保存到文件」另存该 zip 再手动附上）\n");
         }
         b.append("\n—— 本邮件由 App「更多 → 日志与反馈 → 直接反馈」生成\n");
         return b.toString();
@@ -5944,7 +7471,8 @@ public class MainActivity extends Activity {
             if (!dir.exists()) {
                 dir.mkdirs();
             }
-            String fileName = "ffmpeg-gui-" + normVer(ver) + ".apk";
+            // 版本号来自 Release 标签，可能带 / 等路径字符；只允许安全字符，避免写到 Download 子目录
+            String fileName = "ffmpeg-gui-" + normVer(ver).replaceAll("[^A-Za-z0-9._-]", "_") + ".apk";
             DownloadManager dm = (DownloadManager) getSystemService(DOWNLOAD_SERVICE);
             if (dm == null) {
                 openUrl(url);
@@ -6102,7 +7630,7 @@ public class MainActivity extends Activity {
 
     private File saveCapture() {
         try {
-            File d = new File(LOG_DIR);
+            File d = new File(logDir());
             if (!d.exists()) {
                 d.mkdirs();
             }
@@ -6217,9 +7745,9 @@ public class MainActivity extends Activity {
         }).start();
     }
 
-    /** 生成调试包 zip：中文文件名/路径统一译成英文 */
+    /** 生成调试包 zip：中文文件名/路径统一译成英文；放 App 私有缓存，只通过 content:// 授权外发 */
     private File buildDebugZip(String issue) throws Exception {
-        File dir = new File(OUT_DIR + "/反馈");
+        File dir = new File(getCacheDir(), "export");
         if (!dir.exists()) {
             dir.mkdirs();
         }
@@ -6284,18 +7812,18 @@ public class MainActivity extends Activity {
                         "(no capture record; use Log -> start capture first)\n");
             }
 
-            File of = new File(LOG_DIR, "打开文件夹.log");
+            File of = new File(logDir(), "打开文件夹.log");
             if (of.exists()) {
                 putEntry(zos, "open-folder.log", translateLog(readText(of, 300000)));
             }
 
-            File selfLog = new File(LOG_DIR, "self-test.log");
+            File selfLog = new File(logDir(), "self-test.log");
             if (selfLog.exists()) {
                 putEntry(zos, "self-test.log", translateLog(readText(selfLog, 100000)));
             }
 
             putEntry(zos, "runlogs/README.txt", "latest run logs (max 5, each <=200KB)\n");
-            File[] logs = new File(LOG_DIR).listFiles();
+            File[] logs = new File(logDir()).listFiles();
             if (logs != null) {
                 Arrays.sort(logs, new java.util.Comparator<File>() {
                     @Override
@@ -6326,7 +7854,7 @@ public class MainActivity extends Activity {
             }
 
             putEntry(zos, "info/README.txt", "attribute reports (max 5)\n");
-            File[] infos = new File(INFO_DIR).listFiles();
+            File[] infos = new File(infoDir()).listFiles();
             if (infos != null) {
                 Arrays.sort(infos, new java.util.Comparator<File>() {
                     @Override
@@ -6371,7 +7899,7 @@ public class MainActivity extends Activity {
      */
     private File associatedCaptureFile() {
         if (sCaptureId != null) {
-            File f = new File(LOG_DIR, "采集_" + sCaptureId + ".log");
+            File f = new File(logDir(), "采集_" + sCaptureId + ".log");
             if (f.exists()) {
                 return f;
             }
@@ -6437,7 +7965,7 @@ public class MainActivity extends Activity {
 
     /** 最近一次采集日志文件（按修改时间），没有返回 null */
     private File latestCaptureFile() {
-        File[] fs = new File(LOG_DIR).listFiles();
+        File[] fs = new File(logDir()).listFiles();
         File best = null;
         if (fs != null) {
             for (File f : fs) {
@@ -6484,6 +8012,9 @@ public class MainActivity extends Activity {
             return "unknown";
         }
         String s = name;
+        s = s.replace("\\", "_");
+        // 安全：zip 条目名里出现 / 或 : 会在 Windows 解压时变成路径（zip slip）
+        s = s.replace("/", "_").replace(":", "_");
         s = s.replace("属性信息", "info");
         s = s.replace("属性_", "info_");
         s = s.replace("打开文件夹.log", "open-folder.log");
@@ -6702,8 +8233,44 @@ public class MainActivity extends Activity {
         tvStatus.setText(s);
     }
 
+    /** 小弹窗（Toast）：左侧 App 图标 + 文本，与大弹窗区分 */
     private void toast(String s) {
-        Toast.makeText(this, s, Toast.LENGTH_SHORT).show();
+        try {
+            LinearLayout v = new LinearLayout(this);
+            v.setOrientation(LinearLayout.HORIZONTAL);
+            v.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            int pad = dp(12);
+            v.setPadding(pad, dp(9), dp(14), dp(9));
+            android.graphics.drawable.GradientDrawable bg =
+                    new android.graphics.drawable.GradientDrawable();
+            boolean dark = ThemeUtil.isDark(this);
+            // 浅色圆角矩形（不是胶囊），深浅跟随「外观」设置；略微半透明
+            bg.setColor(dark ? 0xE62C2C2E : 0xF2FFFFFF);
+            bg.setCornerRadius(dp(12));
+            bg.setStroke(dp(1), dark ? 0x33FFFFFF : 0x14000000);
+            v.setBackground(bg);
+            ImageView icon = new ImageView(this);
+            icon.setImageResource(R.mipmap.ic_launcher_round);
+            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(22), dp(22));
+            ilp.setMargins(0, 0, dp(9), 0);
+            icon.setLayoutParams(ilp);
+            v.addView(icon);
+            TextView tv = new TextView(this);
+            tv.setText(s);
+            tv.setTextSize(15);
+            tv.setTextColor(ThemeUtil.isDark(this) ? 0xFFFFFFFF : 0xFF202124);
+            v.addView(tv);
+            Toast t = new Toast(this);
+            t.setDuration(Toast.LENGTH_SHORT);
+            t.setView(v);
+            // 位置：屏幕下 1/4 处（75% 高度），水平居中
+            android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+            t.setGravity(android.view.Gravity.TOP | android.view.Gravity.CENTER_HORIZONTAL,
+                    0, (int) (dm.heightPixels * 0.75f));
+            t.show();
+        } catch (Throwable t) {
+            Toast.makeText(this, s, Toast.LENGTH_SHORT).show();
+        }
     }
 
     private File uniqueFile(File f) {
@@ -6744,6 +8311,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        stopBiliPreview();
         Process p = curProcess;
         if (p != null) {
             p.destroy();

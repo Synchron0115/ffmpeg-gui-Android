@@ -57,7 +57,7 @@ App 自身无需 root，转码由内置二进制在应用私有目录执行。
 ## 下载
 
 各版本 APK、源码包与 SHA256 校验文件见 [Releases](https://github.com/Synchron0115/ffmpeg-gui-Android/releases)，
-最新版：[v3.4](https://github.com/Synchron0115/ffmpeg-gui-Android/releases/tag/v3.4)（见 [CHANGELOG](CHANGELOG.md)）。旧版本（v1.0–v2.3）已合并为 [legacy-v1.0-v2.3](https://github.com/Synchron0115/ffmpeg-gui-Android/releases/tag/legacy-v1.0-v2.3)，**早期版本，不推荐使用**。
+最新版：[v3.5](https://github.com/Synchron0115/ffmpeg-gui-Android/releases/tag/v3.5)（见 [CHANGELOG](CHANGELOG.md)）。旧版本（v1.0–v2.3）已合并为 [legacy-v1.0-v2.3](https://github.com/Synchron0115/ffmpeg-gui-Android/releases/tag/legacy-v1.0-v2.3)，**早期版本，不推荐使用**。
 
 ## 版本历史
 
@@ -65,6 +65,7 @@ App 自身无需 root，转码由内置二进制在应用私有目录执行。
 
 | 版本 | 日期 | 内容 |
 |---|---|---|
+| [v3.5](https://github.com/Synchron0115/ffmpeg-gui-Android/releases/tag/v3.5) | 2026-12-08 | 安全修复：Intent 注入、shell 端 ffmpeg 哈希校验、自动更新校验、红队审计 14 项问题；「更多」新增「存储与缓存」面板；封面缓存压缩存储并兼容 PNG；残损缓存识别（红色「源文件缺失！」角标、缺 entry 占位、60 秒预览播放）；「双开版」角标 |
 | [v3.4](https://github.com/Synchron0115/ffmpeg-gui-Android/releases/tag/v3.4) | 2026-12-07 | 修复 Shizuku 通道读不到封面（base64 输出被尾部标记污染）；通道自检新增「封面读取」；B站缓存列表窗口加高，一页 6 个不用滚动 |
 | v3.3 | 2026-12-06 | 「B站合成」升级为「B站缓存」：读 entry.json/cover.jpg 双栏分页浏览缓存，预览页选 -c 流合并或转 H.264；缓存访问支持 自动 / Shizuku / root / adb / 传统 五种方式（Shizuku 用于无 root 设备） |
 | [v3.2](https://github.com/Synchron0115/ffmpeg-gui-Android/releases/tag/v3.2) | 2026-12-06 | 检查更新（比对 GitHub 最新 Release 并下载）、反馈一步直达邮件、采集状态误报修复、日志移到 `Log/self-test.log`、「更多」与二级页面统一圆角 UI + 点按动画、按钮高/低对比度、指令集模板改占位符与工作目录修复、控制台自动跟随修复、修复分享整目录 |

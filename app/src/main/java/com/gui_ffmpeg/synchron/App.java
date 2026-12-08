@@ -13,7 +13,22 @@ import java.io.FileWriter;
  */
 public class App extends Application {
 
-    static final String CRASH_DIR = "/sdcard/Download/ffmpeg-gui/Log";
+    /** 运行时确定：Android 11+ 不能用硬编码路径创建 Android/data/<pkg>，必须 getExternalFilesDir */
+    static String CRASH_DIR = null;
+
+    private void initCrashDir() {
+        try {
+            File d = getExternalFilesDir(null);
+            File base = d != null ? d : getFilesDir();
+            File dir = new File(base, "ffg-data/log");
+            if (!dir.isDirectory()) {
+                dir.mkdirs();
+            }
+            CRASH_DIR = dir.getAbsolutePath();
+        } catch (Throwable ignored) {
+            CRASH_DIR = null;
+        }
+    }
 
     @Override
     public void onCreate() {
@@ -23,6 +38,7 @@ public class App extends Application {
             rikka.shizuku.ShizukuProvider.disableAutomaticSuiInitialization();
         } catch (Throwable ignored) {
         }
+        initCrashDir();
         installCrashHandler();
         // 启动标记：若进程随后崩溃，这行能证明「Application.onCreate 已经跑过」，
         // 从而把问题定位到 ContentProvider / Activity 初始化阶段
@@ -31,6 +47,9 @@ public class App extends Application {
 
     /** 追加一行启动记录，用于区分崩溃发生在哪个初始化阶段 */
     static void writeStartMark() {
+        if (CRASH_DIR == null) {
+            return;
+        }
         FileWriter w = null;
         try {
             File dir = new File(CRASH_DIR);
@@ -66,6 +85,9 @@ public class App extends Application {
     }
 
     static void writeCrash(Thread t, Throwable e) {
+        if (CRASH_DIR == null) {
+            return;
+        }
         FileWriter w = null;
         try {
             File dir = new File(CRASH_DIR);

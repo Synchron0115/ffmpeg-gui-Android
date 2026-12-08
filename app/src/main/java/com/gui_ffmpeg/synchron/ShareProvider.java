@@ -26,14 +26,20 @@ public class ShareProvider extends ContentProvider {
         return true;
     }
 
-    /** 把 content://com.gui_ffmpeg.synchron.files/<相对路径> 映射回真实文件 */
-    private static File fileFor(Uri uri) {
+    /** 把 content://com.gui_ffmpeg.synchron.files/<相对路径> 映射回真实文件
+     *  export/ 前缀映射到 App 私有缓存里的导出目录（调试包等，不落公共目录） */
+    private File fileFor(Uri uri) {
         String p = uri.getPath();
         if (p == null || p.length() <= 1) {
             return null;
         }
         File base = new File(BASE_DIR);
-        File f = new File(base, p.substring(1));
+        String rel = p.substring(1);
+        if (rel.startsWith("export/")) {
+            base = new File(getContext().getCacheDir(), "export");
+            rel = rel.substring("export/".length());
+        }
+        File f = new File(base, rel);
         try {
             String baseCanon = base.getCanonicalPath();
             String fCanon = f.getCanonicalPath();
@@ -55,7 +61,27 @@ public class ShareProvider extends ContentProvider {
         if (f == null || !f.exists() || !f.isFile()) {
             throw new FileNotFoundException(String.valueOf(uri));
         }
-        return ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY);
+        // 防 TOCTOU：O_NOFOLLOW 打开后再 fstat 确认是普通文件，避免 canonical 检查后被换成符号链接
+        try {
+            int flags = android.system.OsConstants.O_RDONLY
+                    | android.system.OsConstants.O_NOFOLLOW
+                    | android.system.OsConstants.O_CLOEXEC;
+            java.io.FileDescriptor fd = android.system.Os.open(f.getAbsolutePath(), flags, 0);
+            android.system.StructStat st = android.system.Os.fstat(fd);
+            if (!android.system.OsConstants.S_ISREG(st.st_mode)) {
+                android.system.Os.close(fd);
+                throw new FileNotFoundException("not a regular file");
+            }
+            // dup 之后原 fd 必须显式关闭：否则每次分享都漏一个 fd，多次分享会耗尽描述符
+            ParcelFileDescriptor pfd = android.os.ParcelFileDescriptor.dup(fd);
+            android.system.Os.close(fd);
+            return pfd;
+        } catch (FileNotFoundException e) {
+            throw e;
+        } catch (Throwable t) {
+            // 个别 ROM 不支持 O_NOFOLLOW 时退回普通打开（仍是只读）
+            return ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY);
+        }
     }
 
     @Override

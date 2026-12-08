@@ -24,6 +24,8 @@ import java.io.OutputStream;
 public class WebActivity extends Activity {
 
     private static final int REQ_PICK = 300;
+    /** 与 MainActivity 一致：content:// 复制上限，防恶意 provider 写爆缓存 */
+    private static final long MAX_COPY_BYTES = 8L * 1024 * 1024 * 1024;
     private WebView web;
     private String pendingTag = null;
 
@@ -75,8 +77,9 @@ public class WebActivity extends Activity {
             runOnUiThread(new Runnable() {
                 @Override
                 public void run() {
+                    // 安全：命令走进程内静态字段传递，不放进 Intent（防止其他应用伪造 Intent 注入命令）
+                    MainActivity.queueRunCommand(cmd);
                     Intent i = new Intent(WebActivity.this, MainActivity.class);
-                    i.putExtra("run_cmd", cmd);
                     i.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
                     startActivity(i);
                 }
@@ -95,8 +98,11 @@ public class WebActivity extends Activity {
                 uiPost(new Runnable() {
                     @Override
                     public void run() {
+                        // 安全：路径进入 shell 模板，必须先按 shell 单引号规则转义，
+                        // 否则文件名含 ; $( ) ` 等字符会在 App 身份下执行任意命令（红队审计项）
+                        String safe = "'" + path.replace("'", "'\\''") + "'";
                         String js = "window.onFilePicked(" + JSONObject.quote(tag) + ","
-                                + JSONObject.quote(path) + ")";
+                                + JSONObject.quote(safe) + ")";
                         web.evaluateJavascript(js, null);
                     }
                 });
@@ -141,6 +147,10 @@ public class WebActivity extends Activity {
                     c.close();
                 }
             }
+            name = name.replace('/', '_').replace('\\', '_');
+            if (name.length() > 120) {
+                name = name.substring(name.length() - 120);
+            }
             File dst = new File(getCacheDir(), System.currentTimeMillis() + "_" + name);
             InputStream in = getContentResolver().openInputStream(uri);
             if (in == null) {
@@ -149,7 +159,16 @@ public class WebActivity extends Activity {
             OutputStream out = new FileOutputStream(dst);
             byte[] buf = new byte[65536];
             int n;
+            long total = 0;
             while ((n = in.read(buf)) > 0) {
+                total += n;
+                // 上限：恶意 ContentProvider 可能无限输出，复制前挡住 DoS
+                if (total > MAX_COPY_BYTES) {
+                    out.close();
+                    in.close();
+                    dst.delete();
+                    return null;
+                }
                 out.write(buf, 0, n);
             }
             out.close();

@@ -22,6 +22,12 @@ public class BiliShellService extends Service {
     private final IBiliShell.Stub binder = new IBiliShell.Stub() {
         @Override
         public String exec(String cmd) {
+            // 安全：本服务以 shell 身份执行任意命令，只允许本应用（或 Shizuku 的 shell/root 转发）调用，
+            // 其它应用即使拿到 binder 也直接拒绝，避免将来 exported 被误改后变成任意 shell
+            int uid = android.os.Binder.getCallingUid();
+            if (uid != android.os.Process.myUid() && uid != 2000 && uid != 0) {
+                throw new SecurityException("BiliShellService: caller uid " + uid + " not allowed");
+            }
             StringBuilder sb = new StringBuilder();
             Process p = null;
             try {
