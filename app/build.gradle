@@ -10,13 +10,16 @@ android {
         applicationId "com.gui_ffmpeg.synchron"
         minSdk 24
         targetSdk 28
-        versionCode 35
-        versionName "3.5"
+        versionCode 36
+        versionName "3.6"
     }
 
     buildTypes {
         release {
+            // R8 规则见 app/proguard-rules.pro（v3.6 新增）。
+            // 暂不启用压缩：本项目大量依赖反射/JS 桥，开启后需要一轮真机回归。
             minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
 
