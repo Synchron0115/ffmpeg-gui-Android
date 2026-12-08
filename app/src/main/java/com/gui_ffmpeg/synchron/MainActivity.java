@@ -1310,11 +1310,15 @@ public class MainActivity extends Activity {
                     out.append("执行异常: ").append(e).append('\n');
                 }
                 final boolean hasStream = out.indexOf("Stream #") >= 0;
-                if (exitCode != 0 || !hasStream) {
-                    logError("属性信息：ffmpeg 退出码=" + exitCode
-                            + (hasStream ? "" : "，未解析到音视频流（可能不是有效的媒体文件）"));
+                // 注意：`ffmpeg -i 文件` 不带输出时，ffmpeg 固定以 1 退出并打印
+                // "At least one output file must be specified"，这是预期行为，不算失败。
+                // 只有解析不出音视频流（或确实读不到文件）才记错误。
+                if (hasStream) {
+                    appendLog("[信息] 属性信息：已解析到音视频流（ffmpeg -i 无输出返回 "
+                            + exitCode + "，属正常）");
                 } else {
-                    appendLog("[信息] 属性信息：ffmpeg 退出码=0，已解析到音视频流");
+                    logError("属性信息：未解析到音视频流（ffmpeg 退出码=" + exitCode
+                            + "，可能不是有效的媒体文件，或文件读不到）");
                 }
                 String md = buildInfoMd(in, out.toString());
                 File dir = new File(infoDir());
