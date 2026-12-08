@@ -82,15 +82,71 @@ public final class BiliAdb extends AbsAdbConnectionManager {
         }
     }
 
+    /** 最近一次成功连接用的端口（0 = 未知/自动发现得到的） */
+    private volatile int mLastPort = 0;
+
+    public int getLastPort() {
+        return mLastPort;
+    }
+
     /**
      * 已配对后连接：host 一般是 127.0.0.1，port 是「无线调试」页显示的端口
      */
     public boolean connect(String host, int port) {
         try {
             setHostAddress(host);
-            return connect(port);
+            boolean ok = connect(port);
+            if (ok) {
+                mLastPort = port;
+            }
+            return ok;
         } catch (Exception e) {
             return false;
+        }
+    }
+
+    /** mDNS 自动发现并连接；成功后把发现到的端口记进 getLastPort()，供界面回填 */
+    public boolean connectAuto(android.content.Context ctx, long timeoutMs) {
+        try {
+            boolean ok = connectTls(ctx, timeoutMs);
+            if (ok) {
+                mLastPort = parsePortFromHost(getHostAddress());
+            }
+            return ok;
+        } catch (Throwable e) {
+            return false;
+        }
+    }
+
+    /** 从 "127.0.0.1:5555" / "127.0.0.1" 里尽量取出端口；取不到返回 0 */
+    private static int parsePortFromHost(String h) {
+        if (h == null) {
+            return 0;
+        }
+        int c = h.lastIndexOf(':');
+        if (c < 0 || c == h.length() - 1) {
+            return 0;
+        }
+        try {
+            return Integer.parseInt(h.substring(c + 1).trim());
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    /**
+     * 主动断开连接（供「断开」按钮使用）。
+     * 父类的 disconnect() 会 close 掉连接，但不会清掉缓存的 host 地址与超时设置，
+     * 这里一并复位，保证下次连接是干净状态。异常一律吞掉——断开失败不影响用户继续用。
+     */
+    public void disconnectQuietly() {
+        try {
+            super.disconnect();
+        } catch (Throwable ignored) {
+        }
+        try {
+            setHostAddress("127.0.0.1");
+        } catch (Throwable ignored) {
         }
     }
 
