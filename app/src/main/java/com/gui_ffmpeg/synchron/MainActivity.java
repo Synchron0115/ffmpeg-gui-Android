@@ -1985,6 +1985,14 @@ public class MainActivity extends Activity {
         };
     }
 
+    /**
+     * 封面框 / 信息区的中性兜底文案（v3.9）。
+     * 从前按 hasEntry / hasCover 猜「到底缺哪一样」，但缺 entry.json 时封面往往还在、
+     * 只是路径没被定位到，会给完好的项目误标成「视频信息缺失」。
+     * 现在不猜了：没读到就统一写这一句，真读到内容自然就被盖掉。
+     */
+    private static final String MISSING_COVER_OR_INFO = "封面/视频信息缺失或损坏";
+
     /** 原始缓存目录（主空间 + 双开空间），导入时逐个处理 */
     private static final String[][] BILI_SRC_ALL = {
             {"0", "/storage/emulated/0/Android/data/tv.danmaku.bili/download"},
@@ -3126,6 +3134,7 @@ public class MainActivity extends Activity {
             }
         });
         testRow.addView(bTest);
+        // v3.9：返回上一级（列表 / 传统方式 / 引导页），不再直接关掉面板回主页
         panelBack(root, null, null);
         panelShow(root);
     }
@@ -3938,8 +3947,8 @@ public class MainActivity extends Activity {
 
     /**
      * 封面取不到时的占位（v3.7：只做底色，不再叠「无图片」文字）。
-     * 文字提示统一由调用方按对象给：列表卡片用「封面图片缺失或损坏」，
-     * 预览页区分是封面缺失还是视频信息缺失。
+     * v3.9 起文字提示统一用 MISSING_COVER_OR_INFO，不再猜是封面缺还是信息缺；
+     * 调用方可自行决定要不要叠这行字（预览页的封面层会被播放器覆盖，就不叠）。
      */
     private void showCoverPlaceholder(final ImageView iv) {
         if (iv == null) {
@@ -4263,7 +4272,7 @@ public class MainActivity extends Activity {
                 final String cmd = "'" + SHELL_FFMPEG + "' -y -hide_banner -nostdin -loglevel error"
                         + " -skip_frame nokey -probesize 2M -analyzeduration 1M"
                         + " -i '" + shq(it.videoPath) + "' -t " + PREVIEW_SECONDS
-                        + " -vsync vfr -vf scale=480:-2 -q:v 4"
+                        + " -fps_mode vfr -vf scale=480:-2 -q:v 4"
                         + " '" + shq(fdir.getAbsolutePath() + "/f_%04d.jpg") + "'"
                         + " 2>&1; echo PREVIEW_RC=$?"
                         + "; n=$(ls '" + shq(fdir.getAbsolutePath()) + "'/*.jpg 2>/dev/null | wc -l);"
@@ -4272,7 +4281,7 @@ public class MainActivity extends Activity {
                         + " '" + SHELL_FFMPEG + "' -y -hide_banner -nostdin -loglevel error"
                         + " -skip_frame nokey -probesize 2M -analyzeduration 1M"
                         + " -i '" + shq(it.videoPath) + "' -t " + PREVIEW_SECONDS_LONG
-                        + " -vsync vfr -vf scale=480:-2 -q:v 4"
+                        + " -fps_mode vfr -vf scale=480:-2 -q:v 4"
                         + " '" + shq(fdir.getAbsolutePath() + "/f_%04d.jpg") + "' 2>&1; fi"
                         + "; chmod -R 644 '" + shq(fdir.getAbsolutePath()) + "' 2>/dev/null"
                         + "; chown -R " + appUid + " '" + shq(fdir.getAbsolutePath()) + "' 2>/dev/null";
@@ -4898,6 +4907,7 @@ public class MainActivity extends Activity {
         LinearLayout card = panelCard(sv);
         final TextView out = panelMessage("正在检测…（root 那条首次可能弹授权）");
         card.addView(out);
+        // 通道自检是从「访问方式」进来的，返回固定回去（显式给，不依赖返回栈）
         panelBack(root, null, new Runnable() {
             @Override
             public void run() {
@@ -5085,7 +5095,7 @@ public class MainActivity extends Activity {
                                         .append('\n');
                             } else if (!x.hasEntry) {
                                 noEntry++;
-                                detail.append("[警告] 缺 entry.json：").append(x.title)
+                                detail.append("[警告] 缺 entry.json：").append(biliLogTitle(x))
                                         .append("｜").append(x.dirPath).append('\n');
                             } else if (!x.hasCover) {
                                 noCover++;
@@ -5100,7 +5110,7 @@ public class MainActivity extends Activity {
                             }
                             if (noEntry > 0) {
                                 sum.append(broken > 0 ? "，" : "")
-                                        .append(noEntry).append(" 项缺 entry.json（可用预览）");
+                                        .append(noEntry).append(" 项缺 entry.json（仍可预览/合并）");
                             }
                             if (noCover > 0) {
                                 sum.append((broken > 0 || noEntry > 0) ? "，" : "")
@@ -5149,6 +5159,12 @@ public class MainActivity extends Activity {
                 + "再选音频（audio.m4s 或 m4a），自动用 -c copy 合成 MP4。\n\n"
                 + "想直接读 B站 缓存列表，点「访问方式」启用 Shizuku / root / adb；"
                 + "配好后会自动扫描缓存目录。"));
+        final Runnable selfTrad = new Runnable() {
+            @Override
+            public void run() {
+                showBiliTradPanel();
+            }
+        };
         LinearLayout row = panelRow(card);
         Button bPick = panelButton("选择文件合成", R.drawable.bg_btn_primary, R.attr.cBtnPrimaryText);
         bPick.setOnClickListener(new View.OnClickListener() {
@@ -5162,6 +5178,7 @@ public class MainActivity extends Activity {
         bMode.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                pushNav(selfTrad);
                 showBiliModePanel();
             }
         });
@@ -5171,8 +5188,14 @@ public class MainActivity extends Activity {
     }
 
     /** 读不到缓存时的引导页：直接给「选文件合成」入口，不再让人手动复制缓存区 */
-        private void showBiliGuidePanel(String subtitle, String reason) {
+        private void showBiliGuidePanel(final String subtitle, final String reason) {
         curPanel = PANEL_MODE;
+        final Runnable selfGuide = new Runnable() {
+            @Override
+            public void run() {
+                showBiliGuidePanel(subtitle, reason);
+            }
+        };
         LinearLayout root = panelRoot("B站缓存", subtitle);
         LinearLayout card = panelCard(root);
         card.addView(panelMessage(reason
@@ -5191,6 +5214,7 @@ public class MainActivity extends Activity {
         bMode.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                pushNav(selfGuide);
                 showBiliModePanel();
             }
         });
@@ -5243,7 +5267,7 @@ public class MainActivity extends Activity {
             if (shown >= 5) {
                 break;
             }
-            b.append("· ").append(x.hasEntry ? x.title : "（无 entry.json）")
+            b.append("· ").append(biliLogTitle(x))
                     .append("：缺少 ").append(x.missingText()).append('\n');
             shown++;
         }
@@ -5253,7 +5277,7 @@ public class MainActivity extends Activity {
         b.append("\n本次新发现 ").append(newly.size()).append(" 项，累计不完整 ")
                 .append(brokenTotal).append(" 项。\n");
         b.append("带红色「⚠损坏」角标的条目无法合成；\n"
-                + "缺 entry 的条目仅显示已有内容。\n"
+                + "缺 entry.json 的条目仍可预览和合并，只是看不出原始标题。\n"
                 + "（已提醒过的损坏项不会再弹窗）\n"
                 + "刚下载完或文件有变动时，刷新一下可重新检测。");
         showResultPanel("发现不完整的缓存",
@@ -5302,6 +5326,33 @@ public class MainActivity extends Activity {
     private boolean biliListShown = false;
     /** 当前正在显示的面板身份：后台任务完成时据此判断要不要动界面 */
     private int curPanel = PANEL_NONE;
+
+    /* ---------- 面板返回栈（v3.9） ---------- */
+
+    /**
+     * B站缓存这套面板是多层叠起来的：列表 → 访问方式 → adb / 通道自检。
+     * 以前子页的「返回」直接走 panelDismiss(null)，等于一路关到底回到主页，
+     * 用户点「访问方式」看一眼再返回就丢了原来所在的页面。
+     * 这里记下每层的入口方法（Runnable），子页「返回」时弹栈回到上一级。
+     * 只在 B站缓存体系内使用；离开这套面板（panelDismiss 关窗）时栈会清空。
+     */
+    private final java.util.ArrayDeque<Runnable> navStack = new java.util.ArrayDeque<Runnable>();
+
+    /** 进入下一层面板前登记「上一级怎么回去」，供该层的返回按钮使用 */
+    private void pushNav(Runnable parent) {
+        navStack.push(parent);
+    }
+
+    /** 弹栈得到上一级的入口；栈空返回 null（调用方按「关掉面板」处理） */
+    private Runnable popNav() {
+        return navStack.isEmpty() ? null : navStack.pop();
+    }
+
+    /** 清空返回栈：面板关掉、或跳到了体系外的页面时调用 */
+    private void clearNav() {
+        navStack.clear();
+    }
+
     /** 扫描代次：连点刷新时只认最后一次的结果 */
     private int scanSeq = 0;
     /** 后台刷新完成、但用户当时不在列表页 → 暂存结果，下次打开列表直接用 */
@@ -5407,6 +5458,13 @@ public class MainActivity extends Activity {
         bMode.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                // v3.9：登记「上一级 = 当前这一页列表」，访问方式页返回时回到这里
+                pushNav(new Runnable() {
+                    @Override
+                    public void run() {
+                        showBiliListPanel(items, page);
+                    }
+                });
                 showBiliModePanel();
             }
         });
@@ -5524,23 +5582,27 @@ public class MainActivity extends Activity {
             badgeRow.addView(err);
         }
 
-        // 封面框内的兜底文字：按缺的东西给准确文案（v3.7 拆开，不再一律说「内容不存在或已损坏」）
+        // 缺失提示（v3.9）：画在封面框的外面、标题的上面。
+        // 不能在 coverBox 里加 View——那是 FrameLayout，文字会浮在封面图上，
+        // 封面加载出来以后依然压在画面上；放成 box 的一行才真正「沉在画框之外」。
+        // 文案不猜缺哪一样，统一用 MISSING_COVER_OR_INFO。
         if (!it.hasEntry || !it.hasCover) {
-            TextView ph = new TextView(this);
-            ph.setText(!it.hasEntry ? "视频信息缺失或损坏" : "封面图片缺失或损坏");
-            ph.setTextSize(9);
-            ph.setTextColor(0xFF888888);
-            android.widget.FrameLayout.LayoutParams plp =
-                    new android.widget.FrameLayout.LayoutParams(
-                            android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
-                            android.widget.FrameLayout.LayoutParams.WRAP_CONTENT);
-            plp.gravity = android.view.Gravity.CENTER;
-            ph.setLayoutParams(plp);
-            coverBox.addView(ph);
+            TextView miss = new TextView(this);
+            miss.setText(MISSING_COVER_OR_INFO);
+            miss.setTextSize(9);
+            miss.setTextColor(0xFF888888);
+            miss.setMaxLines(1);
+            miss.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            miss.setGravity(android.view.Gravity.CENTER);
+            miss.setPadding(0, dp(3), 0, 0);
+            box.addView(miss);
         }
 
         TextView tv = new TextView(this);
-        tv.setText(it.hasEntry ? it.title : "视频信息缺失或损坏");
+        // 卡片标题（v3.9）：有 entry 用真实标题；没 entry 但扫到了目录名/清晰度等有效信息，
+        // 就显示这些内容（上面已经在缺失项里标过缺 entry 了），
+        // 只有连信息都拼不出来（比如 no_entry 目录本身没有可识别的名字）才写兜底文案。
+        tv.setText(biliCardTitle(it));
         tv.setTextSize(11);
         tv.setTextColor(tp(R.attr.cTextMain));
         tv.setMaxLines(2);
@@ -5625,7 +5687,7 @@ public class MainActivity extends Activity {
     private void showBiliPreview(final java.util.List<BiliItem> items, final BiliItem it, final int page) {
         biliListShown = false;
         curPanel = PANEL_PREVIEW;
-        LinearLayout root = panelRoot("缓存预览", it.hasEntry ? it.title : "视频信息缺失或损坏");
+        LinearLayout root = panelRoot("缓存预览", biliCardTitle(it));
         LinearLayout card = panelCard(root);
 
         // cover 框：既能显示封面，也能复用成播放器画面（不额外加高弹窗）
@@ -5640,21 +5702,9 @@ public class MainActivity extends Activity {
         iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
         iv.setBackgroundResource(R.drawable.bg_cover_round);
         iv.setClipToOutline(true);
-        // 缺 entry 时这里是预览播放器区域，之后会画出真实画面，所以这一层不挂「缺失」文字；
-        // 只给「有 entry 但没封面」的项目显示封面缺失提示。
-        if (it.hasEntry && !it.hasCover) {
-            TextView ph = new TextView(this);
-            ph.setText("封面图片缺失或损坏");
-            ph.setTextSize(10);
-            ph.setTextColor(0xFF888888);
-            android.widget.FrameLayout.LayoutParams plp =
-                    new android.widget.FrameLayout.LayoutParams(
-                            android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
-                            android.widget.FrameLayout.LayoutParams.WRAP_CONTENT);
-            plp.gravity = android.view.Gravity.CENTER;
-            ph.setLayoutParams(plp);
-            coverBox.addView(ph);
-        }
+        // 封面层：缺 entry 时这里是预览播放器区域，之后会画出真实画面，所以不挂文字；
+        // 有 entry 但没封面就保持空白（封面框本身就是空框，不再单独写一行字），
+        // 缺哪一样已在标题和下面的信息区说明。
         coverBox.addView(iv);
         loadBiliCoverAny(iv, it);
 
@@ -5687,10 +5737,17 @@ public class MainActivity extends Activity {
                 @Override
                 public void onClick(View v) {
                     if (!hasV && !hasA) {
-                        showResultPanel("无法提取", it.title,
+                        // v3.9：「知道了」关掉提示后回到这个预览页本身。
+                        // 结果面板会覆盖同一个窗口的内容，不给 after 的话关掉就一路退回主页了。
+                        showResultPanel("无法提取", biliCardTitle(it),
                                 "视频（video.m4s）和音频（audio.m4s）都不存在，\n"
                                         + "这条缓存没有可提取的内容。\n\n请重新下载该缓存。",
-                                new String[]{"知道了"}, null, null);
+                                new String[]{"知道了"}, null, new PanelAction() {
+                                    @Override
+                                    public void run(int index) {
+                                        showBiliPreview(items, it, page);
+                                    }
+                                });
                         return;
                     }
                     doBiliExtractRemaining(it);
@@ -5779,6 +5836,48 @@ public class MainActivity extends Activity {
     }
 
     /** 预览页的信息文本；probed=true 时补上编码与探测到的时长 */
+    /**
+     * 列表卡片标题（v3.9）。
+     * hasEntry 为 false 时不再一律写「视频信息缺失或损坏」——那条目录名本身就是有效信息，
+     * 缺 entry 的事实已经由封面框里的中性文案表达。只有标题确实是空（扫不到可读名字）才兜底。
+     */
+    private static String biliCardTitle(BiliItem it) {
+        if (it.title != null && it.title.length() > 0
+                && !biliSyntheticName(it.title)) {
+            return it.title;
+        }
+        return MISSING_COVER_OR_INFO;
+    }
+
+    /**
+     * 判断标题是不是「凑出来的假名字」：纯数字/纯哈希/unknown 这类识别不出内容的目录名。
+     * 这类名字显示出来没意义，不如让位给兜底文案。
+     */
+    private static boolean biliSyntheticName(String name) {
+        if (name == null || name.length() == 0) {
+            return true;
+        }
+        String n = name.trim();
+        if (n.equalsIgnoreCase("unknown") || n.equals("未知") || n.equals("null")) {
+            return true;
+        }
+        // 纯数字（如 116146217030279）或纯十六进制哈希（如 3c9a1b2d），没有可读语义
+        return n.matches("\\d+") || n.matches("[0-9a-fA-F]{8,}");
+    }
+
+    /**
+     * 日志里指代一条缓存的名字（v3.9）。
+     * 以前缺 entry 一律写「（无 entry.json）」，真正可用的目录名反而没印出来，
+     * 在控制台里没法对照是哪一个；现在优先给目录名。
+     */
+    private static String biliLogTitle(BiliItem it) {
+        String t = biliCardTitle(it);
+        if (t.equals(MISSING_COVER_OR_INFO)) {
+            return "（无 entry.json｜" + lastSegment(it.dirPath) + "）";
+        }
+        return it.hasEntry ? t : t + "（无 entry.json）";
+    }
+
     private String biliItemInfoText(BiliItem it, boolean probed) {
         StringBuilder b = new StringBuilder();
         if (it.subTitle.length() > 0) {
@@ -7183,7 +7282,14 @@ public class MainActivity extends Activity {
                 if (onBack != null) {
                     onBack.run();
                 } else {
-                    panelDismiss(null);
+                    // v3.9：没显式给上一级就查返回栈，回到进入本页之前的那一层；
+                    // 栈空才是真的「没有上一级」，关掉面板回主页。
+                    Runnable up = popNav();
+                    if (up != null) {
+                        up.run();
+                    } else {
+                        panelDismiss(null);
+                    }
                 }
             }
         });
@@ -7234,6 +7340,8 @@ public class MainActivity extends Activity {
     /** 关闭面板（内容淡出后关窗），再执行后续动作 */
     private void panelDismiss(final Runnable after) {
         final AlertDialog d = panelDialog;
+        // 面板真正关掉 = 离开 B站缓存这套页面，返回栈作废
+        clearNav();
         if (d == null || !d.isShowing()) {
             curPanel = PANEL_NONE;
             if (after != null) {
@@ -7475,10 +7583,17 @@ public class MainActivity extends Activity {
         if (message != null && message.length() > 0) {
             card.addView(panelMessage(message));
         }
+        // v3.9：action 可以是 null（纯提示弹窗，按钮只是「知道了」）。
+        // 以前这里无条件 action.run(index)，传 null 的弹窗一点按钮就 NPE 闪退，
+        // 比如缓存预览页「无法提取」的纯提示。null 时按「关闭面板」处理。
         panelItemsStyled(card, btnLabels, btnStyles, new PanelAction() {
             @Override
             public void run(int index) {
-                action.run(index);
+                if (action == null) {
+                    panelDismiss(null);
+                } else {
+                    action.run(index);
+                }
             }
         });
         panelBack(root, ref, onBack);
