@@ -178,7 +178,14 @@ built with gcc 11.2.1 (GCC) 20211120
 | libc | musl（工具链自带静态 libc.a） |
 | 安装位置（构建机内） | `~/musl-cross/`，前缀 `~/musl-cross/aarch64-linux-musl` |
 
-工具链为 statically-linked 的 Linux 可执行文件，可在任意 x86_64 Linux（含 musl 发行版）上运行。
+工具链为 statically-linked 的 **ELF 32-bit i686** Linux 可执行文件（实测 `file` 输出
+`ELF 32-bit LSB executable, Intel 80386, statically linked`），
+可在任意 x86 平台 Linux（含 musl 发行版）上运行 —— x86_64 内核会通过 binfmt 兼容执行 32 位程序。
+
+> 注意：它是 **i686 而不是 x86_64**。在 x86_64 桌面/服务器上无需关心，
+> 但在 arm64 设备（如 Android 手机）上必须用 `qemu-i386` 转发，且要包装 cc1/collect2/ld 等
+> 所有子程序，只用 `qemu-x86_64` 会报 `Invalid ELF image for this architecture`。
+> 具体做法见 [ffmpeg-build-guide.md §6](ffmpeg-build-guide.md)。
 
 ---
 
@@ -239,7 +246,7 @@ make -j8          # 产物 ./ffmpeg ./ffprobe
 本机为 **Windows 10 19045**，但：
 
 - 未安装任何 WSL 发行版，且当前会话无管理员权限 ⇒ **无法按原计划在 WSL2 中构建**；
-- MSYS2/MinGW 无法运行 Linux 版 musl.cc 工具链（其为 x86_64 Linux ELF）。
+- MSYS2/MinGW 无法运行 Linux 版 musl.cc 工具链（其为 Linux ELF，i686）。
 
 因此改用 **VMware Workstation（免管理员，VT-x 原生加速）** 运行真实 Linux：
 
