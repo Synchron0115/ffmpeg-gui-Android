@@ -466,7 +466,7 @@ ffmpeg -y -ss 0 -t 10 -i "大文件.mp4" -c:v libx264 -crf 28 "试转10秒.mp4"
 **支持的协议**：file, pipe, http, https, crypto, data
 
 > ❌ 不支持：AV1 编码、ProRes、字幕硬编码(ass/subtitles 滤镜)、`lavfi` 虚拟测试源、rtsp/rtmp 流、ffplay
-> 🔧 需要补充功能？按 `Download/DSH-Go/BUILD_INFO.md` 在电脑上重编加回即可。
+> 🔧 需要补充功能？按 [docs/ffmpeg-build.md](ffmpeg-build.md) 在电脑上重编加回即可。
 
 ## 附：位置备忘
 
@@ -475,7 +475,7 @@ ffmpeg -y -ss 0 -t 10 -i "大文件.mp4" -c:v libx264 -crf 28 "试转10秒.mp4"
 | ffmpeg 主程序（root PATH） | `/data/adb/ksu/bin/ffmpeg` |
 | ffmpeg 备用 | `/data/local/tmp/ffmpeg` |
 | 原始二进制备份 | `GUI-FFmpeg/legacy-worktree/app/src/main/assets/ffmpeg`（未入库） |
-| 构建存档 | `/sdcard/Download/DSH-Go/BUILD_INFO.md` |
+| 构建文档 | [docs/ffmpeg-build.md](ffmpeg-build.md) |
 | 构建 prompt | `GUI-FFmpeg/notes/ffmpeg_build_prompt.txt` |
 
 *生成时间：2026-12-06*

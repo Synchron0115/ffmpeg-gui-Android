@@ -5,17 +5,67 @@
 
 ---
 
+## 0. 从哪里拿到这个二进制（新贡献者先看这里）
+
+`app/src/main/assets/ffmpeg` **不入库**（`.gitignore` 明确排除，13 MB 二进制不适合进 git 历史）。
+所以 `git clone` 之后源码里没有它，直接构建会失败。按以下顺序取：
+
+### 方式 A：从已发布的 APK 里取（推荐，唯一能验证哈希的渠道）
+
+APK 内的 `assets/ffmpeg.gz` 就是它，gzip 压缩后嵌入：
+
+```bash
+# 以 v3.9 为例；换成任意已发布版本均可
+curl -LO https://github.com/Synchron0115/ffmpeg-gui-Android/releases/download/v3.9/ffmpeg-gui-v3.9.apk
+
+python3 - <<'PY'
+import zipfile
+zipfile.ZipFile("ffmpeg-gui-v3.9.apk").extract("assets/ffmpeg.gz", ".")
+PY
+gunzip -c assets/ffmpeg.gz > app/src/main/assets/ffmpeg
+chmod +x app/src/main/assets/ffmpeg
+
+# 必须与下面 §1 的 SHA256 一致，也与 App 内 FFMPEG_SHA256 常量一致
+sha256sum app/src/main/assets/ffmpeg
+# 05f6a6117c6a21d82a7cecc967b2756b73bc8121d7cf47540960bf040e116ac9
+```
+
+这条路拿到的文件与 App 实际运行、实际校验的**完全相同**，可以放心用于构建。
+
+### 方式 B：自己交叉编译
+
+按本文第 3~5 节的配置（Alpine 容器 + musl-cross 工具链 + FFmpeg 9.1）自行构建。
+注意 `ffmpeg / ffprobe` 的配置项要与 §2 一致，否则输出能力可能与预期不符。
+自编的二进制字节不同，需同步修改 `MainActivity.java` 里的 `FFMPEG_SHA256` / `FFMPEG_SIZE`，
+否则 App 启动时会判定文件损坏并反复重新解压。
+
+### 方式 C：向维护者索取
+
+原作者在 `F:\DHS\Workspace\Expand\ffmpeg-build\` 下有私有构建产物（见 §1），
+但那是本地路径，外部无法访问；如有需要请在 Issue 里说明用途索取。
+
+> 构建脚本会检查 `assets/ffmpeg` 是否存在，并校验其 SHA256 与大小；缺文件或哈希不符会直接报错退出，
+> 不会产出"看起来构建成功、实际没有内置 ffmpeg"的包。
+
+---
+
 ## 1. 产物
 
 | 项目 | 值 |
 |---|---|
 | 文件名 | `ffmpeg` |
-| 本机路径 | `F:\DHS\Workspace\Expand\ffmpeg-build\ffmpeg` |
-| 大小 | 11,154,832 字节（约 10.6 MiB / 11.2 MB） |
-| SHA256 | `096a799c61bfab505009a0c1e97e23cadfb70adc504d20cbc30042fed4f535a7` |
+| 仓库位置 | `app/src/main/assets/ffmpeg`（**不入库**，见 §0 获取方式） |
+| 打包形式 | 构建时自动 gzip 为 `assets/ffmpeg.gz`（6,377,332 字节）嵌入 APK |
+| 大小 | **13,309,280 字节**（约 12.7 MiB） |
+| SHA256 | **`05f6a6117c6a21d82a7cecc967b2756b73bc8121d7cf47540960bf040e116ac9`** |
 | 格式 | ELF 64-bit LSB executable, AArch64, **静态链接**，已 strip |
 | FFmpeg 版本 | **9.1** |
-| 附带产物 | `ffprobe`（10,950,032 字节，同一套配置，未随附但可从构建目录取得） |
+| 附带产物 | `ffprobe`（同一套配置，未随附但可从构建目录取得） |
+
+> 早期版本（v3.6 之前）内置的是 11,154,832 字节、SHA256 `096a799c…` 的二进制，
+> 后来为支持 AV1（libdav1d）等能力重新构建，体积增大到 13,309,280 字节。
+> 现在 App 内 `FFMPEG_SHA256` / `FFMPEG_SIZE` 校验的是**新版**；若你手上的文件哈希是 `096a799c…`，
+> 说明拿到的是旧版，构建出来的 App 会在启动时判定损坏并重新解压失败。
 
 ### 校验结果
 

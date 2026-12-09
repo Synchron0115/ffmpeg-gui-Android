@@ -173,10 +173,37 @@ gradle assembleDebug
 
 ## 内置二进制说明
 
-`app/src/main/assets/ffmpeg` 为 **FFmpeg 9.1 aarch64 静态构建**（musl 工具链，11,154,832 字节），
-SHA256：`096a799c61bfab505009a0c1e97e23cadfb70adc504d20cbc30042fed4f535a7`
+`app/src/main/assets/ffmpeg` 为 **FFmpeg 9.1 aarch64 静态构建**（musl 工具链，**13,309,280 字节**），
+SHA256：`05f6a6117c6a21d82a7cecc967b2756b73bc8121d7cf47540960bf040e116ac9`
 
-构建方法见 `BUILD_INFO.md`（musl.cc 交叉工具链 + libx264/libmp3lame/libvorbis/zlib/mbedtls 静态链接）。
+**这个文件不入库**（`.gitignore` 排除，13 MB 二进制不适合进 git 历史），
+所以 `git clone` 之后直接构建会因缺少它而失败。获取方式：
+
+### 从已发布的 APK 里取（推荐）
+
+APK 里的 `assets/ffmpeg.gz` 就是它：
+
+```sh
+curl -LO https://github.com/Synchron0115/ffmpeg-gui-Android/releases/download/v3.9/ffmpeg-gui-v3.9.apk
+
+python3 - <<'PY'
+import zipfile
+zipfile.ZipFile("ffmpeg-gui-v3.9.apk").extract("assets/ffmpeg.gz", ".")
+PY
+gunzip -c assets/ffmpeg.gz > app/src/main/assets/ffmpeg
+chmod +x app/src/main/assets/ffmpeg
+
+sha256sum app/src/main/assets/ffmpeg
+# 应为 05f6a6117c6a21d82a7cecc967b2756b73bc8121d7cf47540960bf040e116ac9
+```
+
+这条路拿到的文件与 App 运行时实际校验的完全一致，可放心用于构建。
+
+### 自己交叉编译
+
+构建配置（musl.cc 工具链 + libx264/libmp3lame/libvorbis/zlib/mbedtls/libdav1d 静态链接）
+见 [docs/ffmpeg-build.md](docs/ffmpeg-build.md)。注意用自编二进制时要同步改
+`MainActivity.java` 里的 `FFMPEG_SHA256` / `FFMPEG_SIZE`，否则 App 会判定文件损坏而不停重新解压。
 
 ## 反馈与联系
 
