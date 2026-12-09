@@ -4257,12 +4257,23 @@ public class MainActivity extends Activity {
                 //     关键帧之间直接跳过，解码量从「1800 帧」降到「十几个关键帧」；
                 //  ② 有关键帧就够用了——预览是给用户看画面的，不需要严格 2fps 时间轴；
                 //  ③ -probesize/-analyzeduration 压小，省掉开头的深度探测。
+                // v3.9：只解关键帧虽然快，但 GOP 大的源 60 秒可能只出 2~6 帧，拖起来像幻灯片。
+                // 所以分两段：先抽前 60 秒；帧数不足 PREVIEW_MIN_FRAMES 时，
+                // 再追加抽取整段时间轴上的关键帧（最多 PREVIEW_SECONDS_LONG 秒），保证够拖。
                 final String cmd = "'" + SHELL_FFMPEG + "' -y -hide_banner -nostdin -loglevel error"
                         + " -skip_frame nokey -probesize 2M -analyzeduration 1M"
                         + " -i '" + shq(it.videoPath) + "' -t " + PREVIEW_SECONDS
                         + " -vsync vfr -vf scale=480:-2 -q:v 4"
                         + " '" + shq(fdir.getAbsolutePath() + "/f_%04d.jpg") + "'"
                         + " 2>&1; echo PREVIEW_RC=$?"
+                        + "; n=$(ls '" + shq(fdir.getAbsolutePath()) + "'/*.jpg 2>/dev/null | wc -l);"
+                        + " if [ \"$n\" -gt 0 ] && [ \"$n\" -lt " + PREVIEW_MIN_FRAMES + " ]; then"
+                        + " rm -f '" + shq(fdir.getAbsolutePath()) + "'/*.jpg;"
+                        + " '" + SHELL_FFMPEG + "' -y -hide_banner -nostdin -loglevel error"
+                        + " -skip_frame nokey -probesize 2M -analyzeduration 1M"
+                        + " -i '" + shq(it.videoPath) + "' -t " + PREVIEW_SECONDS_LONG
+                        + " -vsync vfr -vf scale=480:-2 -q:v 4"
+                        + " '" + shq(fdir.getAbsolutePath() + "/f_%04d.jpg") + "' 2>&1; fi"
                         + "; chmod -R 644 '" + shq(fdir.getAbsolutePath()) + "' 2>/dev/null"
                         + "; chown -R " + appUid + " '" + shq(fdir.getAbsolutePath()) + "' 2>/dev/null";
 
@@ -4394,6 +4405,10 @@ public class MainActivity extends Activity {
 
     /** 预览覆盖的秒数（只用于限制 -t，实际帧数取决于关键帧密度） */
     private static final int PREVIEW_SECONDS = 60;
+    /** 关键帧太少（GOP 大的源）时扩大的取样窗口 */
+    private static final int PREVIEW_SECONDS_LONG = 600;
+    /** 少于这个帧数就重新按长窗口抽，保证进度条能拖 */
+    private static final int PREVIEW_MIN_FRAMES = 8;
 
     /** 首帧等待上限：超过就转后台，不让用户干等 */
     private static final long PREVIEW_FIRST_FRAME_MS = 8000;
