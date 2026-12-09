@@ -130,7 +130,8 @@ ffmpeg-gui/
 ├── README.md / CHANGELOG.md
 ├── LICENSE / THIRD-PARTY-NOTICES.md   # GPL-3.0 与第三方组件声明
 ├── licenses/                  # 各第三方组件许可证全文
-├── docs/ffmpeg-build.md       # 内置 FFmpeg 的构建配置与源码校验值
+├── docs/ffmpeg-build.md       # 内置 FFmpeg 的构建配置与源码校验值（记录）
+├── docs/ffmpeg-build-guide.md # 手把手从零构建内置 FFmpeg（操作手册）
 ├── docs/ffmpeg-cheatsheet.md  # FFmpeg 常用指令集（Markdown 版，每命令一代码块）
 ├── docs/ffmpeg-commands.md    # FFmpeg 指令集大全（Markdown 版，每命令一代码块）
 ├── checksums/                 # 各版本 APK 与源码包的 SHA256
@@ -209,7 +210,8 @@ gunzip -c assets/ffmpeg.gz > app/src/main/assets/ffmpeg
 ### 自己交叉编译
 
 构建配置（musl.cc 工具链 + libx264/libmp3lame/libvorbis/zlib/mbedtls/libdav1d 静态链接）
-见 [docs/ffmpeg-build.md](docs/ffmpeg-build.md)。注意用自编二进制时要同步改
+见 [docs/ffmpeg-build-guide.md](docs/ffmpeg-build-guide.md)（手把手步骤）
+与 [docs/ffmpeg-build.md](docs/ffmpeg-build.md)（配置记录）。注意用自编二进制时要同步改
 `MainActivity.java` 里的 `FFMPEG_SHA256` / `FFMPEG_SIZE`，否则 App 会判定文件损坏而不停重新解压。
 
 ## 反馈与联系
@@ -252,6 +254,7 @@ sha256sum -c ffmpeg-gui-v2.3.SHA256SUMS
 
 - 许可证全文：[LICENSE](LICENSE)
 - 第三方组件与源码获取方式：[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)
+- 手把手构建内置 FFmpeg（照着敲就能编出来）：[docs/ffmpeg-build-guide.md](docs/ffmpeg-build-guide.md)
 - 内置 FFmpeg 的构建配置与源码校验值：[docs/ffmpeg-build.md](docs/ffmpeg-build.md)
 - App 内也可离线查看：「更多 → 关于 → 开源许可与第三方声明」
 

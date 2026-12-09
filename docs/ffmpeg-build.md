@@ -3,6 +3,9 @@
 构建日期：2026-12-06
 产物用途：Android 手机（aarch64，已 root）在 root 终端（如 `/data/local/tmp`）直接执行
 
+> 这份是**构建记录**（当初为什么这么配、每个值怎么来的）。
+> 想动手重新编一个，看 [ffmpeg-build-guide.md](ffmpeg-build-guide.md) —— 那份是照着敲就能出产物的操作手册。
+
 ---
 
 ## 0. 从哪里拿到这个二进制（新贡献者先看这里）
@@ -348,7 +351,7 @@ cp -a /mnt/disk/env/musl-cross/. /root/musl-cross/
 
 ---
 
-## 8. v3.3 重新构建：加入 AV1 解码（libdav1d）
+## 10. v3.3 重新构建：加入 AV1 解码（libdav1d）
 
 B站 缓存里大量是 AV1 编码（实测 21 条里 7 条），旧二进制没编 AV1 解码器，无法「转 H.264」。
 v3.3 用同一套 configure 能力重编了一版，**只新增 AV1 解码能力**：
@@ -378,7 +381,7 @@ v3.3 用同一套 configure 能力重编了一版，**只新增 AV1 解码能力
 - 真机（Redmi K70 / Android 16）实测：B站 AV1 缓存 10 秒片段转 H.264 用时 6.3 s，产物 3.49 MB
 - 静态依赖检查：`PT_INTERP` / `DT_NEEDED` 均不存在，可直接在 Android shell 执行
 
-## 9. v3.6：内置二进制改为 gzip 存放（仅打包方式变化，二进制未变）
+## 11. v3.6：内置二进制改为 gzip 存放（仅打包方式变化，二进制未变）
 
 v3.6 起 `assets/ffmpeg` 不再直接放原始 ELF，而是放 `assets/ffmpeg.gz`（APK 从 13.0MB 降到 6.4MB）。
 **二进制本身与第 8 节完全相同**，SHA256 仍是
