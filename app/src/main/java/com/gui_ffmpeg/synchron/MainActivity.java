@@ -3148,6 +3148,22 @@ public class MainActivity extends Activity {
      * 1) 中转副本长度或哈希与内置二进制不一致就重写；
      * 2) 复制到 /data/local/tmp 后再在 shell 端算一次哈希，不一致就删掉并拒绝执行。
      */
+    /**
+     * 把内置 ffmpeg 放到 shell 能执行的位置 /data/local/tmp/ffg/ffmpeg（v3.9 重写）。
+     *
+     * v3.8 及以前的问题：每次调用都要跑一遍「sha256sum 13MB + 可能完整 cp 13MB」，
+     * 最坏路径要串行 4~5 次 privExec。Shizuku 通道每次最多等 40 秒，
+     * 合计可达 200 秒——用户看到的就是「B站缓存：正在准备 shell 端 ffmpeg…」卡死不动。
+     *
+     * 现在改成：
+     *  1) 进程内记住「本版本已经落位成功」，同一版本不再重复校验（只 stat 一下目标文件存在）；
+     *  2) 落位时只算一次哈希，校验失败才走重试，且重试不再重复 App 侧写 13MB；
+     *  3) 给整个流程一个总预算，超时直接失败并给明确提示，不让 UI 无限等待。
+     */
+    private static final long STAGE_BUDGET_MS = 60000;
+    /** 已确认落位的 ffmpeg 版本哈希（进程内记忆，避免每页/每次合成都重新校验 13MB） */
+    private volatile String stagedHashOk = null;
+
     private synchronized boolean stageShellFfmpeg() {
         try {
             String base = ffmpegAssetHash;
@@ -3159,25 +3175,33 @@ public class MainActivity extends Activity {
                 logError("准备 shell ffmpeg 失败：无法计算内置二进制哈希");
                 return false;
             }
-            // 已经是目标版本就直接用（同一版本只会真正拷贝一次）
-            if (verifyStagedShell(wantHash)) {
+            // ① 本进程已经确认过这个版本落位成功：只 stat 一下，不再算哈希
+            if (wantHash.equals(stagedHashOk) && shellFfmpegExists()) {
                 return true;
             }
-            // ① root：su 能直接读 App 私有目录，不需要任何中转
+            final long deadline = System.currentTimeMillis() + STAGE_BUDGET_MS;
+
+            // ② root：su 能直接读 App 私有目录，不需要中转
             if (biliActive == BILI_MODE_ROOT && copyFromPrivateViaSu(wantHash)) {
+                stagedHashOk = wantHash;
                 return true;
             }
-            // ② 其他通道（Shizuku / adb）：shell 读不到 App 私有目录，
-            //    必须由 App 先写到公共区，再让 shell 通道 cp 过去
+            // ③ Shizuku / adb：shell 读不到私有目录，App 先写公共区，再由 shell 通道搬
             if (!writeSharedBin()) {
                 return false;
             }
             if (copyFromRelay(wantHash)) {
+                stagedHashOk = wantHash;
                 return true;
             }
-            // ③ 中转副本可能被别的进程改过：重写一次再试
+            // ④ 校验没过：清掉重来一次（只重试一次，且不再重写 App 侧副本）
+            if (System.currentTimeMillis() > deadline) {
+                logError("准备 shell ffmpeg 失败：超时（" + (STAGE_BUDGET_MS / 1000) + "s）");
+                return false;
+            }
             privExec("rm -f '" + SHELL_FFMPEG + "'");
-            if (writeSharedBin() && copyFromRelay(wantHash)) {
+            if (copyFromRelay(wantHash)) {
+                stagedHashOk = wantHash;
                 return true;
             }
             privExec("rm -f '" + SHELL_FFMPEG + "'");
@@ -3190,6 +3214,12 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** 目标文件是否存在（不校验内容，成本几乎为零） */
+    private boolean shellFfmpegExists() {
+        String r = privExec("[ -x '" + SHELL_FFMPEG + "' ] && echo YES || echo NO");
+        return r != null && r.contains("YES");
+    }
+
     /** 目标路径上是否已经是一个哈希正确的 ffmpeg */
     private boolean verifyStagedShell(String wantHash) {
         String r = privExec("sha256sum '" + SHELL_FFMPEG + "' 2>/dev/null | cut -d' ' -f1");
@@ -3198,19 +3228,32 @@ public class MainActivity extends Activity {
 
     /** root 通道：su 直接读 App 私有目录落位 */
     private boolean copyFromPrivateViaSu(String wantHash) {
-        String r = privExec("mkdir -p '" + SHELL_FFMPEG_DIR + "' && cp '"
-                + shq(ffmpegBin.getAbsolutePath()) + "' '" + SHELL_FFMPEG
-                + "' && chmod 755 '" + SHELL_FFMPEG
-                + "' && sha256sum '" + SHELL_FFMPEG + "' 2>/dev/null | cut -d' ' -f1");
-        return r != null && r.toLowerCase(java.util.Locale.US).contains(wantHash);
+        return stageFrom(shq(ffmpegBin.getAbsolutePath()), wantHash);
     }
 
     /** Shizuku / adb 通道：从公共中转区 cp 到 /data/local/tmp */
     private boolean copyFromRelay(String wantHash) {
-        String r = privExec("mkdir -p '" + SHELL_FFMPEG_DIR + "' && cp '" + shq(sharedBinPath())
-                + "' '" + SHELL_FFMPEG + "' && chmod 755 '" + SHELL_FFMPEG
+        return stageFrom(shq(sharedBinPath()), wantHash);
+    }
+
+    /**
+     * 把 src 落位到 /data/local/tmp/ffg/ffmpeg 并校验。
+     * v3.9：先比对目标文件的哈希，**已经一致就不拷贝**——cp 13MB 是这里最大的开销，
+     * 而绝大多数调用场景下目标早已就位。
+     */
+    private boolean stageFrom(String srcQuoted, String wantHash) {
+        String r = privExec("mkdir -p '" + SHELL_FFMPEG_DIR + "'"
+                + "; if [ -x '" + SHELL_FFMPEG + "' ]; then"
+                + " h=$(sha256sum '" + SHELL_FFMPEG + "' 2>/dev/null | cut -d' ' -f1);"
+                + " [ \"$h\" = '" + wantHash + "' ] && { echo SAME; exit 0; };"
+                + " fi"
+                + "; cp '" + srcQuoted + "' '" + SHELL_FFMPEG + "' && chmod 755 '" + SHELL_FFMPEG
                 + "' && sha256sum '" + SHELL_FFMPEG + "' 2>/dev/null | cut -d' ' -f1");
-        return r != null && r.toLowerCase(java.util.Locale.US).contains(wantHash);
+        if (r == null) {
+            return false;
+        }
+        String low = r.toLowerCase(java.util.Locale.US);
+        return low.contains("same") || low.contains(wantHash);
     }
 
     /**
@@ -3222,6 +3265,10 @@ public class MainActivity extends Activity {
     private boolean writeSharedBin() {
         File dst = new File(sharedBinPath());
         File dir = dst.getParentFile();
+        // v3.9：中转副本已存在且大小一致就不重写（写 13MB 在慢存储上要好几秒）
+        if (dst.isFile() && ffmpegBin != null && dst.length() == ffmpegBin.length()) {
+            return true;
+        }
         if (dir == null) {
             return false;
         }
