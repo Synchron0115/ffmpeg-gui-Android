@@ -99,7 +99,7 @@ App 自身无需 root，转码由内置二进制在应用私有目录执行。
 ## 下载
 
 各版本 APK、源码包与 SHA256 校验文件见 [Releases](https://github.com/Synchron0115/ffmpeg-gui-Android/releases)，
-最新版：[v3.7](https://github.com/Synchron0115/ffmpeg-gui-Android/releases/tag/v3.7)（见 [CHANGELOG](CHANGELOG.md)）。旧版本（v1.0–v2.3）已合并为 [legacy-v1.0-v2.3](https://github.com/Synchron0115/ffmpeg-gui-Android/releases/tag/legacy-v1.0-v2.3)，**早期版本，不推荐使用**。
+最新版：[v3.8](https://github.com/Synchron0115/ffmpeg-gui-Android/releases/tag/v3.8)（见 [CHANGELOG](CHANGELOG.md)）。旧版本（v1.0–v2.3）已合并为 [legacy-v1.0-v2.3](https://github.com/Synchron0115/ffmpeg-gui-Android/releases/tag/legacy-v1.0-v2.3)，**早期版本，不推荐使用**。
 
 ## 版本历史
 
@@ -107,6 +107,7 @@ App 自身无需 root，转码由内置二进制在应用私有目录执行。
 
 | 版本 | 日期 | 内容 |
 |---|---|---|
+| [v3.8](https://github.com/Synchron0115/ffmpeg-gui-Android/releases/tag/v3.8) | 2026-12-09 | v3.7 回归修复：时长探测改到主进程启动前并加 3 秒超时（修「同一命令时好时坏」）、`running` 复位移入 finally（修「永远已有任务在运行」）、失败提示按 stderr 翻译、存储面板补换行 |
 | [v3.7](https://github.com/Synchron0115/ffmpeg-gui-Android/releases/tag/v3.7) | 2026-12-09 | 控制台滚底状态机重写（过度滚底/手势打断）、剩余时长预估、Shizuku 通道 ffmpeg 落位修复、指令集「填入」一键带回首页、占位符全项目统一、日志去噪、封面占位文案拆分、大文件预览只解关键帧提速；README 新增上游引用与鸣谢 |
 | [v3.6](https://github.com/Synchron0115/ffmpeg-gui-Android/releases/tag/v3.6) | 2026-12-08 | 体验修复与瘦身：刷新不再打断用户、大文件预览白屏、属性信息分享可用了、adb 配对/连接二合一；**APK 13.0MB → 6.4MB**（内置 ffmpeg 改 gzip 打包）；去掉 13MB shell 中转副本；去掉输出目录「属性信息」的自动删除 |
 | [v3.5](https://github.com/Synchron0115/ffmpeg-gui-Android/releases/tag/v3.5) | 2026-12-08 | 安全修复：Intent 注入、shell 端 ffmpeg 哈希校验、自动更新校验、红队审计 14 项问题；「更多」新增「存储与缓存」面板；封面缓存压缩存储并兼容 PNG；残损缓存识别（红色「源文件缺失！」角标、缺 entry 占位、60 秒预览播放）；「双开版」角标 |

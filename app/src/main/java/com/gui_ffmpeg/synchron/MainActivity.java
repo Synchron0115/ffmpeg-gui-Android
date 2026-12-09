@@ -2158,6 +2158,55 @@ public class MainActivity extends Activity {
         }
     }
 
+    /**
+     * 带超时的 runCapture（v3.8）：探测这类「只为锦上添花」的动作不能拖住主任务。
+     * 超时直接 destroy 并返回已读到的部分，调用方按拿不到处理。
+     */
+    private String runCaptureWithTimeout(java.util.List<String> cmd, long timeoutMs) {
+        StringBuilder sb = new StringBuilder();
+        Process p = null;
+        try {
+            ProcessBuilder pb = new ProcessBuilder(cmd);
+            pb.redirectErrorStream(true);
+            p = pb.start();
+            final Process proc = p;
+            Thread killer = new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        Thread.sleep(timeoutMs);
+                        try {
+                            proc.destroy();
+                        } catch (Exception ignored) {
+                        }
+                    } catch (InterruptedException ignored) {
+                    }
+                }
+            });
+            killer.setDaemon(true);
+            killer.start();
+            BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream(), "UTF-8"));
+            String line;
+            int n = 0;
+            while ((line = r.readLine()) != null && n < 500) {
+                sb.append(line).append('\n');
+                n++;
+            }
+            p.waitFor();
+            killer.interrupt();
+        } catch (Exception e) {
+            sb.append("ERR ").append(e);
+        } finally {
+            if (p != null) {
+                try {
+                    p.destroy();
+                } catch (Exception ignored) {
+                }
+            }
+        }
+        return sb.toString();
+    }
+
     /** 静默执行并抓输出（探测编码/时长用，不写进控制台） */
     private String runCapture(java.util.List<String> cmd) {
         StringBuilder sb = new StringBuilder();
@@ -6031,7 +6080,10 @@ public class MainActivity extends Activity {
                     @Override
                     public void run() {
                         if (c != 0) {
-                            setStatus("结束（退出码 " + c + "，见日志）");
+                            String why = explainExit(c);
+                            setStatus(why == null
+                                    ? "结束（退出码 " + c + "，见日志）"
+                                    : "结束：" + why + "（退出码 " + c + "）");
                             return;
                         }
                         if (produced != null) {
@@ -6048,6 +6100,36 @@ public class MainActivity extends Activity {
     }
 
     /* ---------- 执行引擎 ---------- */
+
+    /** 最近一次执行输出的尾部（失败时用来解释原因） */
+    private volatile String lastRunTail = "";
+
+    /**
+     * 把「退出码」翻译成用户能看懂的一句话（v3.7 回归发现的体验问题：
+     * ffmpeg 对残缺 mp4 只返回 183，界面只显示数字，用户无从判断）。
+     */
+    private String explainExit(int code) {
+        String t = lastRunTail == null ? "" : lastRunTail;
+        if (t.contains("moov atom not found") || t.contains("Invalid data found")) {
+            return "源文件不完整（下载没完成或合成中途断了）";
+        }
+        if (t.contains("No such file or directory")) {
+            return "找不到输入文件";
+        }
+        if (t.contains("Permission denied")) {
+            return "没有读写权限";
+        }
+        if (t.contains("No space left on device")) {
+            return "存储空间不足";
+        }
+        if (t.contains("Unknown encoder") || t.contains("Encoder not found")) {
+            return "内置 ffmpeg 不支持该编码器";
+        }
+        if (t.contains("Invalid argument")) {
+            return "参数不合法（检查滤镜或数值）";
+        }
+        return null;
+    }
 
     private boolean checkReady() {
         if (!ready) {
@@ -6068,9 +6150,15 @@ public class MainActivity extends Activity {
         new Thread(new Runnable() {
             @Override
             public void run() {
-                int code = syncRun(cmd);
-                running = false;
-                releaseSessionCopies();
+                int code = -1;
+                // v3.8：running 必须在 finally 里复位。v3.7 放在 syncRun 之后，
+                // 一旦中间抛异常就会永远「已有任务在运行」，后续按钮全废——也是「一会儿行一会儿不行」的来源之一。
+                try {
+                    code = syncRun(cmd);
+                } finally {
+                    running = false;
+                    releaseSessionCopies();
+                }
                 final int c = code;
                 final boolean ok;
                 if (out == null) {
@@ -6090,7 +6178,10 @@ public class MainActivity extends Activity {
                                 showOutputDialog(out);
                             }
                         } else {
-                            setStatus("失败（退出码 " + c + "），详见日志");
+                            String why = explainExit(c);
+                            setStatus(why == null
+                                    ? "失败（退出码 " + c + "），详见日志"
+                                    : "失败：" + why + "（退出码 " + c + "）");
                         }
                     }
                 });
@@ -6158,15 +6249,27 @@ public class MainActivity extends Activity {
             }
             appendLog("[信息] 工作目录：" + pb.directory());
             pb.redirectErrorStream(true);
+            // v3.8 修复：探测总时长必须放在主进程启动【之前】。
+            // v3.7 把它放在 p.start() 之后，会额外起一个 ffmpeg 进程与主任务抢 CPU/内存，
+            // 而且这段时间主进程的输出没人读，管道写满就会卡住——
+            // 表现为「同一命令一会儿行一会儿不行」（重编码更容易触发）。
+            final double knownDuration = probeDurationSec(cmd);
             Process p = pb.start();
             curProcess = p;
             BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream(), "UTF-8"));
             String line;
-            // v3.7：ffmpeg 的进度行（size=... time=... bitrate=...）后面追加剩余时长预估
-            final ProgressEta eta = new ProgressEta(probeDurationSec(cmd));
+            // ffmpeg 的进度行（size=... time=... bitrate=...）后面追加剩余时长预估
+            final ProgressEta eta = new ProgressEta(knownDuration);
+            StringBuilder tail = new StringBuilder();
             while ((line = r.readLine()) != null) {
                 appendLog(eta.decorate(line));
+                // 留住最后几行，失败时用来给用户一句人话（而不是只甩一个退出码）
+                tail.append(line).append('\n');
+                if (tail.length() > 4000) {
+                    tail.delete(0, tail.length() - 4000);
+                }
             }
+            lastRunTail = tail.toString();
             int code = p.waitFor();
             if (code == 0) {
                 logDebug("命令退出码=0");
@@ -6184,6 +6287,9 @@ public class MainActivity extends Activity {
 
     /* ---------- 日志与工具 ---------- */
 
+    /** 探测总时长的时间预算：超时就放弃 ETA，绝不拖慢主任务（v3.8） */
+    private static final long PROBE_TIMEOUT_MS = 3000;
+
     /** 从命令里的 -i 参数取第一个输入文件，读出总时长（秒）；拿不到返回 -1 */
     private double probeDurationSec(java.util.List<String> cmd) {
         if (cmd == null) {
@@ -6197,10 +6303,13 @@ public class MainActivity extends Activity {
                     break;
                 }
             }
+            // sh -c 路径下 -i 藏在整串命令里，探不出；直接放弃 ETA（但命令本身照常执行）
             if (in == null || !new File(in).isFile()) {
                 return -1;
             }
-            String out = runCapture(Arrays.asList(ffmpegBin.getAbsolutePath(), "-hide_banner", "-i", in));
+            String out = runCaptureWithTimeout(
+                    Arrays.asList(ffmpegBin.getAbsolutePath(), "-hide_banner", "-i", in),
+                    PROBE_TIMEOUT_MS);
             java.util.regex.Matcher md = java.util.regex.Pattern
                     .compile("Duration:\\s*(\\d+):(\\d{2}):(\\d{2})(?:\\.(\\d+))?").matcher(out);
             if (!md.find()) {
@@ -7412,8 +7521,9 @@ public class MainActivity extends Activity {
                     }
                     ov.append("shell 端 ffmpeg：").append(sharedBytes > 0 ? human(sharedBytes) : "未落位");
                     if (sharedBytes > 0) {
-                        ov.append("（/data/local/tmp，重启后自动重建，不占存储空间统计）\n");
+                        ov.append("（/data/local/tmp，重启后自动重建，不占存储空间统计）");
                     }
+                    ov.append('\n');
                     // v3.6：属性信息导出的分享副本——只统计，不自动删除（目录里可能也有用户自己放的文件）
                     File infoDir = new File(OUT_DIR, "属性信息");
                     long infoBytes = dirBytes(infoDir);
