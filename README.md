@@ -179,25 +179,32 @@ SHA256：`05f6a6117c6a21d82a7cecc967b2756b73bc8121d7cf47540960bf040e116ac9`
 **这个文件不入库**（`.gitignore` 排除，13 MB 二进制不适合进 git 历史），
 所以 `git clone` 之后直接构建会因缺少它而失败。获取方式：
 
-### 从已发布的 APK 里取（推荐）
+### 直接下载 Release 里的独立资产（推荐）
 
-APK 里的 `assets/ffmpeg.gz` 就是它：
+二进制不随 APK 版本变化，因此作为独立资产挂在 Release 上，文件名带内容哈希前缀：
 
 ```sh
-curl -LO https://github.com/Synchron0115/ffmpeg-gui-Android/releases/download/v3.9/ffmpeg-gui-v3.9.apk
+cd app/src/main/assets
+BASE=https://github.com/Synchron0115/ffmpeg-gui-Android/releases/download/v3.9
 
-python3 - <<'PY'
-import zipfile
-zipfile.ZipFile("ffmpeg-gui-v3.9.apk").extract("assets/ffmpeg.gz", ".")
-PY
-gunzip -c assets/ffmpeg.gz > app/src/main/assets/ffmpeg
-chmod +x app/src/main/assets/ffmpeg
+curl -LO $BASE/ffmpeg-9.1-aarch64-musl-05f6a6117c6a.gz
+gunzip -c ffmpeg-9.1-aarch64-musl-05f6a6117c6a.gz > ffmpeg
+rm ffmpeg-9.1-aarch64-musl-05f6a6117c6a.gz
+chmod +x ffmpeg
 
-sha256sum app/src/main/assets/ffmpeg
+sha256sum ffmpeg
 # 应为 05f6a6117c6a21d82a7cecc967b2756b73bc8121d7cf47540960bf040e116ac9
 ```
 
-这条路拿到的文件与 App 运行时实际校验的完全一致，可放心用于构建。
+也可以从任意 APK 里解（`assets/ffmpeg.gz` 就是同一个字节流）：
+
+```sh
+curl -LO https://github.com/Synchron0115/ffmpeg-gui-Android/releases/download/v3.9/ffmpeg-gui-v3.9.apk
+python3 -c "import zipfile;zipfile.ZipFile('ffmpeg-gui-v3.9.apk').extract('assets/ffmpeg.gz','.')"
+gunzip -c assets/ffmpeg.gz > app/src/main/assets/ffmpeg
+```
+
+两条路拿到的文件与 App 运行时实际校验的完全一致，可放心用于构建。
 
 ### 自己交叉编译
 

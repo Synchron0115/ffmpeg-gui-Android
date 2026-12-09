@@ -10,12 +10,36 @@
 `app/src/main/assets/ffmpeg` **不入库**（`.gitignore` 明确排除，13 MB 二进制不适合进 git 历史）。
 所以 `git clone` 之后源码里没有它，直接构建会失败。按以下顺序取：
 
-### 方式 A：从已发布的 APK 里取（推荐，唯一能验证哈希的渠道）
+### 方式 A：直接下载 Release 里的独立资产（推荐，最省事）
 
-APK 内的 `assets/ffmpeg.gz` 就是它，gzip 压缩后嵌入：
+二进制**不随 APK 版本变化**，所以作为独立资产挂在 Release 上，文件名带内容哈希前缀，
+一眼能看出是不是同一个文件：
 
 ```bash
-# 以 v3.9 为例；换成任意已发布版本均可
+cd app/src/main/assets
+BASE=https://github.com/Synchron0115/ffmpeg-gui-Android/releases/download/v3.9
+
+# 方式一：拉压缩版（6,377,332 字节，下载快）
+curl -LO $BASE/ffmpeg-9.1-aarch64-musl-05f6a6117c6a.gz
+gunzip -c ffmpeg-9.1-aarch64-musl-05f6a6117c6a.gz > ffmpeg
+rm ffmpeg-9.1-aarch64-musl-05f6a6117c6a.gz
+
+# 方式二：拉未压缩版（13,309,280 字节，省一步）
+# curl -LO $BASE/ffmpeg-9.1-aarch64-musl-05f6a6117c6a
+# mv ffmpeg-9.1-aarch64-musl-05f6a6117c6a ffmpeg
+# （文件名会变成 hash 名，要 git 忽略的是 app/src/main/assets/ffmpeg 这个名字，
+#  所以必须改成 ffmpeg）
+
+chmod +x ffmpeg
+sha256sum ffmpeg
+# 05f6a6117c6a21d82a7cecc967b2756b73bc8121d7cf47540960bf040e116ac9
+```
+
+### 方式 A2：从任意 APK 里取
+
+APK 内的 `assets/ffmpeg.gz` 就是它（gzip 压缩后嵌入）：
+
+```bash
 curl -LO https://github.com/Synchron0115/ffmpeg-gui-Android/releases/download/v3.9/ffmpeg-gui-v3.9.apk
 
 python3 - <<'PY'
@@ -24,13 +48,12 @@ zipfile.ZipFile("ffmpeg-gui-v3.9.apk").extract("assets/ffmpeg.gz", ".")
 PY
 gunzip -c assets/ffmpeg.gz > app/src/main/assets/ffmpeg
 chmod +x app/src/main/assets/ffmpeg
-
-# 必须与下面 §1 的 SHA256 一致，也与 App 内 FFMPEG_SHA256 常量一致
 sha256sum app/src/main/assets/ffmpeg
-# 05f6a6117c6a21d82a7cecc967b2756b73bc8121d7cf47540960bf040e116ac9
 ```
 
-这条路拿到的文件与 App 实际运行、实际校验的**完全相同**，可以放心用于构建。
+A2 与 A 拿到的是**同一个字节流**（`ffmpeg.gz` 的 SHA256 为
+`9766397f008d90c2532f67c4e93624f069ee651e44bfbc87b40acb8d53986e3f`，v3.6 起未变），
+与 App 实际运行、实际校验的文件完全一致，都可以放心用于构建。
 
 ### 方式 B：自己交叉编译
 
@@ -46,6 +69,19 @@ sha256sum app/src/main/assets/ffmpeg
 
 > 构建脚本会检查 `assets/ffmpeg` 是否存在，并校验其 SHA256 与大小；缺文件或哈希不符会直接报错退出，
 > 不会产出"看起来构建成功、实际没有内置 ffmpeg"的包。
+
+### 资产维护约定
+
+这个二进制**变一次就重新挂一次，不变就不重复挂**。判断依据是内容哈希，不是版本号：
+
+- 重新构建了 ffmpeg（改了 `--enable-*` 配置、升级版本、换工具链）→ 哈希变 → 
+  在**当次 Release** 上传新的 `ffmpeg-<ver>-<arch>-musl-<sha12>[.gz]`，并同步改
+  `MainActivity.java` 的 `FFMPEG_SHA256` / `FFMPEG_SIZE` 与本文 §1。
+- 只改了 Java/资源/文档 → 哈希不变 → **不需要**再传一份；新人按本文 §0 继续用旧地址即可。
+
+实测 v3.6 / v3.7 / v3.8 / v3.9 四个版本的 `assets/ffmpeg.gz` 字节完全相同
+（SHA256 `9766397f…`），说明二进制确实独立于 App 版本演进——
+所以它不该跟着每个 APK 重复打包，也不该在每个 Release 重复上传。
 
 ---
 
