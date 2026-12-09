@@ -44,6 +44,48 @@
   在「收件人」处粘贴后发送即可；也可以直接发邮件到 `Synchron0115@qq.com`。
 - **检查更新**：点「更多 → 检查更新」，与 GitHub 最新版本比对，有新版可直接下载 APK。
 
+## 上游引用与鸣谢
+
+本项目不是从零写的，大量能力建立在这些上游项目之上。下面把所有**引用、修改、移植**的地方逐条列清楚，
+方便核对来源、也方便上游作者知道成果被用在了哪里。
+
+### 运行时随包分发
+
+| 上游项目 | 许可 | 引用方式 | 在本项目中的修改 |
+|---|---|---|---|
+| [FFmpeg](https://ffmpeg.org/) 9.1 | GPL-3.0-or-later（`--enable-gpl --enable-version3`） | 静态二进制 `assets/ffmpeg.gz`（v3.6 起 gzip 存放，首次启动解压） | 裁剪式 `configure`：只启用 App 用到的协议/解封装/解码/编码/滤镜/BSF（清单见 [docs/ffmpeg-build.md](docs/ffmpeg-build.md)），并加入 libdav1d 以支持 AV1 解码 |
+| [libx264](https://www.videolan.org/developers/x264.html) | GPL-2.0-or-later | 编译进上面的 ffmpeg | 无修改 |
+| [LAME](https://lame.sourceforge.io/) | LGPL-2.0-or-later | 同上 | 无修改 |
+| [libvorbis](https://xiph.org/vorbis/) | BSD-3-Clause | 同上 | 无修改 |
+| [dav1d](https://code.videolan.org/videolan/dav1d) 1.5.0 | BSD-2-Clause | 同上 | 无修改 |
+| [Mbed TLS](https://www.trustedfirmware.org/projects/mbed-tls/) | Apache-2.0 | 同上 | 无修改 |
+| [musl libc](https://musl.libc.org/) | MIT | 静态链接进 ffmpeg | 无修改 |
+| [zlib](https://zlib.net/) | Zlib | 同上 | 无修改 |
+| [Shizuku](https://github.com/RikkaApps/Shizuku) API/Provider 13.1.5 | Apache-2.0 | `libs/shizuku-*.jar` | 调用其 API 以 shell 身份读 B 站缓存目录；`ShizukuProvider` 的自动 Sui 初始化在 `App.java` 里被禁用（部分 ROM 会崩） |
+
+### 源码引入（改过的）
+
+| 上游项目 | 许可 | 引入了什么 | 修改内容 |
+|---|---|---|---|
+| [libadb-android](https://github.com/MuntashirAkon/libadb-android) 3.1.1 | GPL-3.0-or-later 或 Apache-2.0 | `app/src/main/java/io/github/muntashirakon/adb/`：adb 协议、TLS 连接、配对（SPAKE2）、mDNS 发现 | ① 去掉 BouncyCastle 依赖，换成自带的 ed25519/x25519 实现；② `pair()` 递归 bug 修复（子类 `BiliAdb.pair` 必须调 `super.pair`）；③ 连接超时从 `Long.MAX_VALUE` 改为可配置（App 侧设 15s）；④ 新增 `connectAuto()` 记录实际端口，供界面回填 |
+| [spake2-java](https://github.com/muntashirakon/spake2-java) 2.2.1 | LGPL-3.0 | `io/github/muntashirakon/crypto/spake2/` | 随 libadb 一起引入，为了与 BoringSSL 兼容的配对实现；未改算法逻辑 |
+| [ed25519-java](https://github.com/str4d/ed25519-java)（经 libadb 引入） | CC0-1.0 | `io/github/muntashirakon/crypto/ed25519/` | 无修改 |
+
+### 设计与思路参考
+
+| 来源 | 借鉴内容 |
+|---|---|
+| [Shizuku](https://github.com/RikkaApps/Shizuku) 官方文档 | 无 root 以 shell 身份执行命令的整套用法 |
+| [libadb-android](https://github.com/MuntashirAkon/libadb-android) 的 `AbsAdbConnectionManager` | App 内完成「配对 → 连接 → openStream」的状态划分，本项目在此基础上补了超时与端口记忆 |
+| B 站缓存目录结构（`entry.json` / `video.m4s` / `audio.m4s` / `cover.jpg`） | 直读、残损识别、预览的判据均来自社区长期整理的公开资料 |
+
+### 本项目自己的部分
+
+App 的全部 Java 业务代码（`app/src/main/java/com/gui_ffmpeg/synchron/`）、布局、图标、指令集页面
+（`assets/commands.html`）、文档均原创，按 GPL-3.0 授权，版权归项目作者所有。
+
+> 若你是上述任一项的作者，发现引用方式或署名有误，请开 issue 指出，会及时更正。
+
 ## 项目简介
 
 手机本地 FFmpeg 图形工具。内置 **FFmpeg 9.1 静态版**（aarch64 musl，单文件、无动态依赖），
@@ -57,7 +99,7 @@ App 自身无需 root，转码由内置二进制在应用私有目录执行。
 ## 下载
 
 各版本 APK、源码包与 SHA256 校验文件见 [Releases](https://github.com/Synchron0115/ffmpeg-gui-Android/releases)，
-最新版：[v3.6](https://github.com/Synchron0115/ffmpeg-gui-Android/releases/tag/v3.6)（见 [CHANGELOG](CHANGELOG.md)）。旧版本（v1.0–v2.3）已合并为 [legacy-v1.0-v2.3](https://github.com/Synchron0115/ffmpeg-gui-Android/releases/tag/legacy-v1.0-v2.3)，**早期版本，不推荐使用**。
+最新版：[v3.7](https://github.com/Synchron0115/ffmpeg-gui-Android/releases/tag/v3.7)（见 [CHANGELOG](CHANGELOG.md)）。旧版本（v1.0–v2.3）已合并为 [legacy-v1.0-v2.3](https://github.com/Synchron0115/ffmpeg-gui-Android/releases/tag/legacy-v1.0-v2.3)，**早期版本，不推荐使用**。
 
 ## 版本历史
 
@@ -65,6 +107,7 @@ App 自身无需 root，转码由内置二进制在应用私有目录执行。
 
 | 版本 | 日期 | 内容 |
 |---|---|---|
+| [v3.7](https://github.com/Synchron0115/ffmpeg-gui-Android/releases/tag/v3.7) | 2026-12-09 | 控制台滚底状态机重写（过度滚底/手势打断）、剩余时长预估、Shizuku 通道 ffmpeg 落位修复、指令集「填入」一键带回首页、占位符全项目统一、日志去噪、封面占位文案拆分、大文件预览只解关键帧提速；README 新增上游引用与鸣谢 |
 | [v3.6](https://github.com/Synchron0115/ffmpeg-gui-Android/releases/tag/v3.6) | 2026-12-08 | 体验修复与瘦身：刷新不再打断用户、大文件预览白屏、属性信息分享可用了、adb 配对/连接二合一；**APK 13.0MB → 6.4MB**（内置 ffmpeg 改 gzip 打包）；去掉 13MB shell 中转副本；去掉输出目录「属性信息」的自动删除 |
 | [v3.5](https://github.com/Synchron0115/ffmpeg-gui-Android/releases/tag/v3.5) | 2026-12-08 | 安全修复：Intent 注入、shell 端 ffmpeg 哈希校验、自动更新校验、红队审计 14 项问题；「更多」新增「存储与缓存」面板；封面缓存压缩存储并兼容 PNG；残损缓存识别（红色「源文件缺失！」角标、缺 entry 占位、60 秒预览播放）；「双开版」角标 |
 | [v3.4](https://github.com/Synchron0115/ffmpeg-gui-Android/releases/tag/v3.4) | 2026-12-07 | 修复 Shizuku 通道读不到封面（base64 输出被尾部标记污染）；通道自检新增「封面读取」；B站缓存列表窗口加高，一页 6 个不用滚动 |

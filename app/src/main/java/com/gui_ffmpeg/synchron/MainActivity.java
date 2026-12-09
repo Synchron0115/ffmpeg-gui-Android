@@ -61,6 +61,8 @@ public class MainActivity extends Activity {
     /** 输出目录下的子目录名：属性信息分享副本 / 预览帧 */
     private static final String INFO_EXPORT_DIR = "属性信息";
     private static final String PREVIEW_DIR = ".preview";
+    /** ffmpeg 公共中转目录（App 写、shell 读；点号开头，不在普通文件列表里显示） */
+    private static final String BIN_RELAY_DIR = ".bin";
     /**
      * App 专属数据目录。Android 11+ 不允许用硬编码路径创建
      * /sdcard/Android/data/<pkg>，必须通过 getExternalFilesDir() 拿，拿不到再退回私有目录。
@@ -99,11 +101,11 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * shell 端 ffmpeg 的落位路径 /data/local/tmp/ffg/ffmpeg。
-     * v3.6 起不再在 App 专属目录保留中转副本（白占 13MB），这里只返回目标路径、不建目录。
+     * ffmpeg 的公共中转路径（App 负责写、shell 负责读并 cp 到 /data/local/tmp）。
+     * v3.7：放在输出目录下的点号隐藏目录里，避免出现在用户可见的文件列表里。
      */
     private String sharedBinPath() {
-        return SHELL_FFMPEG_DIR + "/ffmpeg";
+        return OUT_DIR + "/" + BIN_RELAY_DIR + "/ffmpeg";
     }
 
     /** 启动时确保数据目录齐全（缺了就建，绝不报错） */
@@ -156,12 +158,19 @@ public class MainActivity extends Activity {
     private EditText etExtra, etFullCmd;
     private ScrollView svLog;
     private TextView btnNewLog;
-    /** 控制台是否跟随最新输出（用户主动往上翻时置 false，不再强制滚到底部） */
-    private boolean logPinned = true;
-    /** 程序自己发起的滚动：这期间由 onScrollChange 算出来的「是否在底部」不作数，
-     *  否则 setText 引起的高度变化会被误判成用户往上翻，导致自动跟随失效 */
+    /**
+     * 控制台是否处于「自动跟随」模式（v3.7 重写）。
+     * 进入条件二选一：①「过度滚底」——已在底部时再往下拉；②点「看最新」按钮。
+     * 退出：滚底过程中出现任何用户手势（按下/滑动/长按选择），滚动从此只由用户决定。
+     */
+    private boolean logFollow = true;
+    /** 用户此刻是否正按着控制台（手指未抬起）：期间所有滚动都算用户行为 */
+    private boolean logTouching = false;
+    /** 最近一次用户手势发生的时间：与程序滚动的竞争判定用 */
+    private long logLastTouchAt = 0;
+    /** 程序滚动是否在进行中（用于识别 onScrollChange 是不是自己引起的） */
     private boolean logAutoScrolling = false;
-    /** 上一次渲染完成后控制台是否停在底部：决定下一次追加要不要把内容往上顶 */
+    /** 上一次渲染完成后控制台是否确实停在底部（不再参与「是否跟随」的判断，只用于日志） */
     private boolean logWasAtBottom = true;
 
     /* ---------- 状态 ---------- */
@@ -689,9 +698,8 @@ public class MainActivity extends Activity {
             btnNewLog.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
-                    logPinned = true;
-                    btnNewLog.setVisibility(View.GONE);
-                    scrollLogToBottom();
+                    // 「看最新」等同一次「过度滚底」：显式恢复自动跟随
+                    enterLogFollow();
                 }
             });
         }
@@ -699,22 +707,40 @@ public class MainActivity extends Activity {
             svLog.setOnScrollChangeListener(new View.OnScrollChangeListener() {
                 @Override
                 public void onScrollChange(View v, int scrollX, int scrollY, int oldScrollX, int oldScrollY) {
-                    // 程序自己滚动产生的事件不改变「是否跟随」的判断
                     if (logAutoScrolling) {
-                        return;
+                        return;   // 程序自己滚出来的，不算用户行为
                     }
-                    // 用户手动滚动时同步更新「当前是否在底部」，供下一次追加判断
                     logWasAtBottom = isConsoleAtBottom();
-                    if (logWasAtBottom) {
-                        // 用户自己滚回底部：恢复自动跟随
-                        logPinned = true;
-                        if (btnNewLog != null && btnNewLog.getVisibility() == View.VISIBLE) {
-                            btnNewLog.setVisibility(View.GONE);
-                        }
-                    } else if (scrollY < oldScrollY) {
-                        // 只有「真正往上翻」才停止跟随；内容变高（scrollY 不变或变大）不算
-                        logPinned = false;
+                    // 「过度滚底」：用户已经在底部，还继续往下拉（下拉回弹超出的那段）
+                    if (oldScrollY <= 0 && isConsoleAtBottom() && scrollY <= oldScrollY) {
+                        enterLogFollow();
                     }
+                }
+            });
+            // 任何手势（按下/滑动/长按选择文字）都立即打断自动跟随：
+            // 之后的滚动只由用户决定，直到再次「过度滚底」或点「看最新」。
+            svLog.setOnTouchListener(new android.view.View.OnTouchListener() {
+                @Override
+                public boolean onTouch(View v, android.view.MotionEvent e) {
+                    switch (e.getActionMasked()) {
+                        case android.view.MotionEvent.ACTION_DOWN:
+                        case android.view.MotionEvent.ACTION_MOVE:
+                        case android.view.MotionEvent.ACTION_SCROLL:
+                            logTouching = true;
+                            logLastTouchAt = System.currentTimeMillis();
+                            if (logFollow) {
+                                exitLogFollow(false);
+                            }
+                            break;
+                        case android.view.MotionEvent.ACTION_UP:
+                        case android.view.MotionEvent.ACTION_CANCEL:
+                            logTouching = false;
+                            logLastTouchAt = System.currentTimeMillis();
+                            break;
+                        default:
+                            break;
+                    }
+                    return false;   // 不消费事件：滚动、长按复制、文字选择都保持系统行为
                 }
             });
         }
@@ -896,6 +922,7 @@ public class MainActivity extends Activity {
         installButtonFlash(findViewById(android.R.id.content));
 
         ensurePermissions();
+        consumePendingFill();
         consumePendingCmd();
 
         if (sReopenMoreAfterRecreate) {
@@ -931,6 +958,7 @@ public class MainActivity extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        consumePendingFill();
         consumePendingCmd();
     }
 
@@ -941,6 +969,11 @@ public class MainActivity extends Activity {
      * 现在改成仅本进程内可写入的静态字段，外部 Intent 带什么 extra 都不会被执行。
      */
     private static volatile String sPendingCmd = null;
+
+    /** 供同进程的 WebActivity 读取当前已选文件路径（用于指令集回填） */
+    static String currentSelectedPath() {
+        return sSelectedPath;
+    }
 
     /** 供同进程的 WebActivity 调用：排队一条待执行命令 */
     static void queueRunCommand(String cmd) {
@@ -956,6 +989,72 @@ public class MainActivity extends Activity {
         if (cmd != null && cmd.length() > 0) {
             runFullCommand(cmd);
         }
+    }
+
+    /** 「填入」排队：命令文本待写进「完整命令」框（不执行） */
+    private static volatile String sFillCmd = null;
+
+    /** 供同进程的 WebActivity 调用：把命令填进首页输入框 */
+    static void queueFillCommand(String cmd) {
+        if (cmd != null && cmd.trim().length() > 0) {
+            sFillCmd = cmd;
+        }
+    }
+
+    /**
+     * 消费「填入」：写进完整命令框，并把焦点/光标放到合适位置，方便用户直接改。
+     * 命令里如果还留着 {输入} 之类的占位符，替换成当前已选文件的路径；
+     * 没选文件就原样保留占位符，等用户选完文件后由 refreshFillPlaceholders() 补上。
+     */
+    private void consumePendingFill() {
+        final String raw = sFillCmd;
+        sFillCmd = null;
+        if (raw == null || raw.length() == 0) {
+            return;
+        }
+        final String filled = raw.replace("{输入1}", selOrPlaceholder(sSelectedPath))
+                .replace("{输入2}", selOrPlaceholder(sSelectedPath))
+                .replace("{输入}", selOrPlaceholder(sSelectedPath))
+                .replace("{输出}", OUT_DIR + "/");
+        sFillSource = raw;   // 保留原始模板，供之后选文件时回填
+        if (etFullCmd != null) {
+            etFullCmd.setText(filled);
+            etFullCmd.setSelection(0);
+        }
+        setStatus("已填入命令" + (sSelectedPath == null
+                ? " · 选好文件后会自动替换 {输入} 占位符" : ""));
+        appendLog("[信息] 指令集已填入命令：" + filled);
+    }
+
+    /** 已选文件则给带引号的路径，否则保留占位符 */
+    private static String selOrPlaceholder(String path) {
+        if (path == null || path.length() == 0) {
+            return "{输入}";
+        }
+        return "'" + path.replace("'", "'\\''") + "'";
+    }
+
+    /** 「填入」用的原始模板（含未替换的占位符） */
+    private static String sFillSource = null;
+
+    /**
+     * 首页选好文件后，把「完整命令」框里的占位符替换成真实路径。
+     * 只替换仍含 {输入}/{输入1}/{输入2} 的内容，用户自己改过的命令不会被动。
+     */
+    private void refreshFillPlaceholders() {
+        String path = sSelectedPath;
+        if (path == null || path.length() == 0 || etFullCmd == null) {
+            return;
+        }
+        String cur = etFullCmd.getText().toString();
+        if (cur.indexOf("{输入}") < 0 && cur.indexOf("{输入1}") < 0
+                && cur.indexOf("{输入2}") < 0) {
+            return;
+        }
+        final String qp = "'" + path.replace("'", "'\\''") + "'";
+        String next = cur.replace("{输入1}", qp).replace("{输入2}", qp).replace("{输入}", qp);
+        etFullCmd.setText(next);
+        appendLog("[信息] 已用所选文件替换命令里的输入占位符");
     }
 
     /* ---------- 权限与准备 ---------- */
@@ -1202,6 +1301,8 @@ public class MainActivity extends Activity {
             tvInput.setText(path);
             appendLog("[信息] 已选择文件：" + path);
             setStatus("已选择：" + path);
+            // 指令集「填入」过来、当时还没选文件的命令，现在把占位符换成真实路径
+            refreshFillPlaceholders();
         }
     }
 
@@ -3009,22 +3110,30 @@ public class MainActivity extends Activity {
                 logError("准备 shell ffmpeg 失败：无法计算内置二进制哈希");
                 return false;
             }
-            // v3.6：不再在 /sdcard 保留持久「中转副本」（原来会白占 13MB 外部存储）。
-            // 第 1 轮：直接从 App 私有目录 cp（root 通道可行）；失败则写一次中转文件，第 2 轮再试。
-            // 注意两个通道都要能在"写完中转文件之后"再试一次，所以轮次是 2 且第 2 轮一定在写完之后。
-            if (stageFromPrivate(wantHash)) {
+            // 已经是目标版本就直接用（同一版本只会真正拷贝一次）
+            if (verifyStagedShell(wantHash)) {
                 return true;
             }
-            privExec("rm -f '" + SHELL_FFMPEG + "'");
-            if (!copyToShellPath()) {
-                logError("准备 shell ffmpeg 失败：无法把内置二进制交给中转路径");
+            // ① root：su 能直接读 App 私有目录，不需要任何中转
+            if (biliActive == BILI_MODE_ROOT && copyFromPrivateViaSu(wantHash)) {
+                return true;
+            }
+            // ② 其他通道（Shizuku / adb）：shell 读不到 App 私有目录，
+            //    必须由 App 先写到公共区，再让 shell 通道 cp 过去
+            if (!writeSharedBin()) {
                 return false;
             }
-            if (stageFromPrivate(wantHash)) {
+            if (copyFromRelay(wantHash)) {
+                return true;
+            }
+            // ③ 中转副本可能被别的进程改过：重写一次再试
+            privExec("rm -f '" + SHELL_FFMPEG + "'");
+            if (writeSharedBin() && copyFromRelay(wantHash)) {
                 return true;
             }
             privExec("rm -f '" + SHELL_FFMPEG + "'");
-            logError("shell ffmpeg 校验失败（重写中转文件后仍不一致），已拒绝执行");
+            logError("准备 shell ffmpeg 失败：校验不一致，已拒绝执行（通道="
+                    + BILI_MODE_NAMES[biliActive] + "）");
             return false;
         } catch (Throwable t) {
             logError("准备 shell ffmpeg 失败：" + t);
@@ -3032,36 +3141,81 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** 用 shell 通道把 App 私有目录里的 ffmpeg 落到 /data/local/tmp，并校验哈希 */
-    private boolean stageFromPrivate(String wantHash) {
-        String r = privExec("mkdir -p '" + SHELL_FFMPEG_DIR + "' && cp '" + shq(ffmpegBin.getAbsolutePath())
+    /** 目标路径上是否已经是一个哈希正确的 ffmpeg */
+    private boolean verifyStagedShell(String wantHash) {
+        String r = privExec("sha256sum '" + SHELL_FFMPEG + "' 2>/dev/null | cut -d' ' -f1");
+        return r != null && r.toLowerCase(java.util.Locale.US).contains(wantHash);
+    }
+
+    /** root 通道：su 直接读 App 私有目录落位 */
+    private boolean copyFromPrivateViaSu(String wantHash) {
+        String r = privExec("mkdir -p '" + SHELL_FFMPEG_DIR + "' && cp '"
+                + shq(ffmpegBin.getAbsolutePath()) + "' '" + SHELL_FFMPEG
+                + "' && chmod 755 '" + SHELL_FFMPEG
+                + "' && sha256sum '" + SHELL_FFMPEG + "' 2>/dev/null | cut -d' ' -f1");
+        return r != null && r.toLowerCase(java.util.Locale.US).contains(wantHash);
+    }
+
+    /** Shizuku / adb 通道：从公共中转区 cp 到 /data/local/tmp */
+    private boolean copyFromRelay(String wantHash) {
+        String r = privExec("mkdir -p '" + SHELL_FFMPEG_DIR + "' && cp '" + shq(sharedBinPath())
                 + "' '" + SHELL_FFMPEG + "' && chmod 755 '" + SHELL_FFMPEG
                 + "' && sha256sum '" + SHELL_FFMPEG + "' 2>/dev/null | cut -d' ' -f1");
         return r != null && r.toLowerCase(java.util.Locale.US).contains(wantHash);
     }
 
     /**
-     * 把内置 ffmpeg 复制到 shell 可读的中转路径 /data/local/tmp/ffg/ffmpeg（重试路径用）。
-     * 仅作为"直连复制失败"的兜底，正常情况 stageShellFfmpeg 的第一步就能成功。
+     * App 侧把内置 ffmpeg 写进**公共中转区** `Download/ffmpeg-gui/.bin/ffmpeg`（v3.7）。
+     * 为什么不让 App 直接写 /data/local/tmp：那里是 root 拥有的目录，App 和 Shizuku 的 shell
+     * 身份（uid 2000）都没有写权限——v3.6 之前正是这样，Shizuku 通道永远「准备 ffmpeg 失败」。
+     * 公共区 App 能写、shell 能读，再由 shell 通道 cp 到 /data/local/tmp 即可。
      */
-    private boolean copyToShellPath() {
+    private boolean writeSharedBin() {
+        File dst = new File(sharedBinPath());
+        File dir = dst.getParentFile();
+        if (dir == null) {
+            return false;
+        }
+        if (!dir.isDirectory() && !dir.mkdirs()) {
+            logError("准备 shell ffmpeg 失败：无法创建中转目录 " + dir.getAbsolutePath());
+            return false;
+        }
+        File tmp = new File(dst.getAbsolutePath() + ".part");
+        tmp.delete();
+        java.io.FileInputStream in = null;
+        java.io.FileOutputStream out = null;
         try {
-            java.io.FileInputStream in = new java.io.FileInputStream(ffmpegBin);
-            java.io.FileOutputStream out = new java.io.FileOutputStream(
-                    new File(sharedBinPath() + ".part"));
+            in = new java.io.FileInputStream(ffmpegBin);
+            out = new java.io.FileOutputStream(tmp);
             byte[] buf = new byte[64 * 1024];
             int n;
             while ((n = in.read(buf)) > 0) {
                 out.write(buf, 0, n);
             }
-            out.close();
-            in.close();
-            File tmp = new File(sharedBinPath() + ".part");
-            File dst = new File(sharedBinPath());
-            return tmp.length() == ffmpegBin.length() && tmp.renameTo(dst);
+            out.getFD().sync();
         } catch (Throwable t) {
+            logError("准备 shell ffmpeg 失败：写中转副本出错 " + t);
+            return false;
+        } finally {
+            try {
+                if (out != null) {
+                    out.close();
+                }
+            } catch (Exception ignored) {
+            }
+            try {
+                if (in != null) {
+                    in.close();
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        if (tmp.length() != ffmpegBin.length()) {
+            tmp.delete();
+            logError("准备 shell ffmpeg 失败：中转副本写入不完整");
             return false;
         }
+        return tmp.renameTo(dst);
     }
 
     /** 内置 ffmpeg 资产哈希（启动时算一次），作为暂存/解压的校验基准 */
@@ -3644,7 +3798,11 @@ public class MainActivity extends Activity {
         }).start();
     }
 
-    /** 封面取不到时的占位：深色底 + 居中「无封面」，比一片纯白更容易让用户判断是缺封面而不是页面坏了 */
+    /**
+     * 封面取不到时的占位（v3.7：只做底色，不再叠「无图片」文字）。
+     * 文字提示统一由调用方按对象给：列表卡片用「封面图片缺失或损坏」，
+     * 预览页区分是封面缺失还是视频信息缺失。
+     */
     private void showCoverPlaceholder(final ImageView iv) {
         if (iv == null) {
             return;
@@ -3664,29 +3822,6 @@ public class MainActivity extends Activity {
                 iv.setBackgroundResource(R.drawable.bg_cover_round);
             }
         });
-        // 用 overlay 文字提示（不改 ImageView 的 scaleType，避免影响后续加载真封面）
-        final android.view.ViewParent parent = iv.getParent();
-        if (parent instanceof android.widget.FrameLayout) {
-            final android.widget.FrameLayout box = (android.widget.FrameLayout) parent;
-            ui.post(new Runnable() {
-                @Override
-                public void run() {
-                    if (!box.isAttachedToWindow() || box.findViewWithTag("cover_no_img") != null) {
-                        return;
-                    }
-                    TextView ph = new TextView(MainActivity.this);
-                    ph.setTag("cover_no_img");
-                    ph.setText("无封面");
-                    ph.setTextColor(tp(R.attr.cHint));
-                    ph.setTextSize(11);
-                    android.widget.FrameLayout.LayoutParams lp = new android.widget.FrameLayout.LayoutParams(
-                            android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
-                            android.widget.FrameLayout.LayoutParams.WRAP_CONTENT);
-                    lp.gravity = android.view.Gravity.CENTER;
-                    box.addView(ph, lp);
-                }
-            });
-        }
     }
 
     /**
@@ -3973,13 +4108,22 @@ public class MainActivity extends Activity {
                 previewFrameDir = fdir;
                 if (!stageShellFfmpeg()) {
                     stopBiliPreview();
-                    uiPostStatus(status, "预览生成失败：shell 端 ffmpeg 不可用");
+                    // 说清楚是哪个通道、卡在哪一步，而不是笼统的「shell 端 ffmpeg 不可用」
+                    uiPostStatus(status, "预览生成失败：" + stageFailReason());
                     return;
                 }
                 final int appUid = android.os.Process.myUid();
+                // v3.7 提速要点（原来一上来就 -t 60 + fps=2，等于把前 60 秒逐帧解一遍，
+                // 1.2GB 的 1080P60 AV1 要几十秒才出第一帧）：
+                //  ① -skip_frame nokey：只解关键帧。B站缓存的 GOP 通常 1~4 秒，
+                //     关键帧之间直接跳过，解码量从「1800 帧」降到「十几个关键帧」；
+                //  ② 有关键帧就够用了——预览是给用户看画面的，不需要严格 2fps 时间轴；
+                //  ③ -probesize/-analyzeduration 压小，省掉开头的深度探测。
                 final String cmd = "'" + SHELL_FFMPEG + "' -y -hide_banner -nostdin -loglevel error"
-                        + " -i '" + shq(it.videoPath) + "' -t 60"
-                        + " -vf fps=2,scale=480:-2 -q:v 4 '" + shq(fdir.getAbsolutePath() + "/f_%04d.jpg") + "'"
+                        + " -skip_frame nokey -probesize 2M -analyzeduration 1M"
+                        + " -i '" + shq(it.videoPath) + "' -t " + PREVIEW_SECONDS
+                        + " -vsync vfr -vf scale=480:-2 -q:v 4"
+                        + " '" + shq(fdir.getAbsolutePath() + "/f_%04d.jpg") + "'"
                         + " 2>&1; echo PREVIEW_RC=$?"
                         + "; chmod -R 644 '" + shq(fdir.getAbsolutePath()) + "' 2>/dev/null"
                         + "; chown -R " + appUid + " '" + shq(fdir.getAbsolutePath()) + "' 2>/dev/null";
@@ -4095,12 +4239,29 @@ public class MainActivity extends Activity {
         }).start();
     }
 
+    /** 暂存失败时给人看的说明（区分通道与常见原因） */
+    private String stageFailReason() {
+        String ch = BILI_MODE_NAMES[biliActive];
+        if (biliActive == BILI_MODE_SHIZUKU && !ShizukuShell.granted()) {
+            return "Shizuku 未授权，请在 Shizuku 里允许本应用";
+        }
+        if (biliActive == BILI_MODE_ROOT && !hasRoot()) {
+            return "root 未授权，请在授权弹窗里允许，或改用 Shizuku";
+        }
+        if (biliActive == BILI_MODE_ADB && !biliAdbConnected()) {
+            return "adb 未连接，请先在「访问方式 → adb」里连接";
+        }
+        return ch + " 通道准备了 ffmpeg 但校验没通过（详见控制台/日志）";
+    }
+
+    /** 预览覆盖的秒数（只用于限制 -t，实际帧数取决于关键帧密度） */
+    private static final int PREVIEW_SECONDS = 60;
+
     /** 首帧等待上限：超过就转后台，不让用户干等 */
     private static final long PREVIEW_FIRST_FRAME_MS = 8000;
     /** 整个抽帧的总预算：超时视为失败（大文件/存储慢） */
     private static final long PREVIEW_TOTAL_MS = 25000;
-    /** 超过这个体积的缓存默认不自动抽帧（1.2GB AV1 抽帧要几十秒） */
-    private static final long PREVIEW_AUTO_MAX_BYTES = 800L * 1024 * 1024;
+
 
     private static void joinQuietly(Thread t) {
         try {
@@ -4452,11 +4613,13 @@ public class MainActivity extends Activity {
             public void run() {
                 final long t0 = System.currentTimeMillis();
                 if (!stageShellFfmpeg()) {
+                    final String why = stageFailReason();
                     ui.post(new Runnable() {
                         @Override
                         public void run() {
-                            toast("shell 端 ffmpeg 准备失败，请用「选文件合成」或看「通道自检」");
-                            setStatus("B站缓存：准备失败");
+                            toast("准备失败：" + why);
+                            setStatus("B站缓存：准备失败（" + why + "）");
+                            appendLog("[错误] 合成前准备 ffmpeg 失败：" + why);
                         }
                     });
                     return;
@@ -4747,13 +4910,15 @@ public class MainActivity extends Activity {
                                 + BILI_MODE_NAMES[usedMode] + "，路径已缓存，下次直接进）");
                         // v3.5：残损项记录 + 控制台逐条输出；弹窗只在“本次新发现”时出现，
                         // 已提醒过的损坏项不再重复弹（避免每次刷新都打扰）
+                        // v3.7：残损项不再逐条插进正常日志中间（会把「扫描成功」这类信息切碎）。
+                        // 控制台只留一条汇总；明细进「详情」日志，需要时可在反馈包里看。
                         int broken = countBroken(found);
+                        int noEntry = 0;
+                        int noCover = 0;
                         java.util.Set<String> seen = loadBrokenSeen();
                         java.util.List<BiliItem> newly = new java.util.ArrayList<BiliItem>();
                         java.util.Set<String> nowBroken = new java.util.HashSet<String>();
-                        if (broken > 0) {
-                            appendLog("[警告] B站缓存：记录到 " + broken + " 个不完整的项");
-                        }
+                        StringBuilder detail = new StringBuilder();
                         for (BiliItem x : found) {
                             if (x.damaged()) {
                                 nowBroken.add(x.dirPath);
@@ -4761,13 +4926,38 @@ public class MainActivity extends Activity {
                                 if (isNew) {
                                     newly.add(x);
                                 }
-                                appendLog("[警告] 损坏" + (isNew ? "（新发现）" : "（已提醒过）")
-                                        + "：" + x.title + "｜缺少 " + x.missingText()
-                                        + "｜" + x.dirPath);
-                            } else if (!x.hasEntry || !x.hasCover) {
-                                appendLog("[警告] 不完整（不影响合成）：" + x.title
-                                        + "｜缺少 " + x.missingText() + "｜" + x.dirPath);
+                                detail.append("[警告] 损坏").append(isNew ? "（新发现）" : "（已提醒过）")
+                                        .append("：").append(x.title).append("｜缺少 ")
+                                        .append(x.missingText()).append("｜").append(x.dirPath)
+                                        .append('\n');
+                            } else if (!x.hasEntry) {
+                                noEntry++;
+                                detail.append("[警告] 缺 entry.json：").append(x.title)
+                                        .append("｜").append(x.dirPath).append('\n');
+                            } else if (!x.hasCover) {
+                                noCover++;
+                                detail.append("[警告] 缺封面：").append(x.title)
+                                        .append("｜").append(x.dirPath).append('\n');
                             }
+                        }
+                        if (broken > 0 || noEntry > 0 || noCover > 0) {
+                            StringBuilder sum = new StringBuilder("[警告] B站缓存：");
+                            if (broken > 0) {
+                                sum.append(broken).append(" 项源文件缺失（无法合成）");
+                            }
+                            if (noEntry > 0) {
+                                sum.append(broken > 0 ? "，" : "")
+                                        .append(noEntry).append(" 项缺 entry.json（可用预览）");
+                            }
+                            if (noCover > 0) {
+                                sum.append((broken > 0 || noEntry > 0) ? "，" : "")
+                                        .append(noCover).append(" 项缺封面");
+                            }
+                            sum.append("；明细见「详情」日志");
+                            appendLog(sum.toString());
+                        }
+                        if (detail.length() > 0) {
+                            appendLogDetail(detail.toString());
                         }
                         saveBrokenSeen(nowBroken);
                         // 刷新后停留在当前页（扫描期间用户可能翻过页，优先 lastBiliPage）
@@ -5181,10 +5371,10 @@ public class MainActivity extends Activity {
             badgeRow.addView(err);
         }
 
-        // 封面框内的兜底文字：缺 entry 或没有封面时给出可读提示，而不是一块白框
-        if (!it.hasEntry || !it.hasCover) {   // 缺 entry/封面：封面框给占位文字（不是红角标）
+        // 封面框内的兜底文字：按缺的东西给准确文案（v3.7 拆开，不再一律说「内容不存在或已损坏」）
+        if (!it.hasEntry || !it.hasCover) {
             TextView ph = new TextView(this);
-            ph.setText("该内容不存在或已损坏");
+            ph.setText(!it.hasEntry ? "视频信息缺失或损坏" : "封面图片缺失或损坏");
             ph.setTextSize(9);
             ph.setTextColor(0xFF888888);
             android.widget.FrameLayout.LayoutParams plp =
@@ -5197,7 +5387,7 @@ public class MainActivity extends Activity {
         }
 
         TextView tv = new TextView(this);
-        tv.setText(it.hasEntry ? it.title : "该内容不存在或已损坏");
+        tv.setText(it.hasEntry ? it.title : "视频信息缺失或损坏");
         tv.setTextSize(11);
         tv.setTextColor(tp(R.attr.cTextMain));
         tv.setMaxLines(2);
@@ -5282,7 +5472,7 @@ public class MainActivity extends Activity {
     private void showBiliPreview(final java.util.List<BiliItem> items, final BiliItem it, final int page) {
         biliListShown = false;
         curPanel = PANEL_PREVIEW;
-        LinearLayout root = panelRoot("缓存预览", it.hasEntry ? it.title : "该内容不存在或已损坏");
+        LinearLayout root = panelRoot("缓存预览", it.hasEntry ? it.title : "视频信息缺失或损坏");
         LinearLayout card = panelCard(root);
 
         // cover 框：既能显示封面，也能复用成播放器画面（不额外加高弹窗）
@@ -5297,6 +5487,21 @@ public class MainActivity extends Activity {
         iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
         iv.setBackgroundResource(R.drawable.bg_cover_round);
         iv.setClipToOutline(true);
+        // 缺 entry 时这里是预览播放器区域，之后会画出真实画面，所以这一层不挂「缺失」文字；
+        // 只给「有 entry 但没封面」的项目显示封面缺失提示。
+        if (it.hasEntry && !it.hasCover) {
+            TextView ph = new TextView(this);
+            ph.setText("封面图片缺失或损坏");
+            ph.setTextSize(10);
+            ph.setTextColor(0xFF888888);
+            android.widget.FrameLayout.LayoutParams plp =
+                    new android.widget.FrameLayout.LayoutParams(
+                            android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
+                            android.widget.FrameLayout.LayoutParams.WRAP_CONTENT);
+            plp.gravity = android.view.Gravity.CENTER;
+            ph.setLayoutParams(plp);
+            coverBox.addView(ph);
+        }
         coverBox.addView(iv);
         loadBiliCoverAny(iv, it);
 
@@ -5350,25 +5555,10 @@ public class MainActivity extends Activity {
         }
 
         // ---- 缺 entry.json：只有源文件，在 cover 框里播 60 秒预览 ----
-        // v3.6：超大缓存（>800MB）不自动抽帧——shell 端 ffmpeg 读 1080P60 AV1 几十秒才出第一帧，
-        // 用户只会看到"永远在生成"。改为给一个按钮，由用户决定。
+        // v3.7：抽帧改成「只解关键帧」后，1.2GB 的 1080P60 AV1 也能在几秒内出首帧，
+        // 所以不再按体积拦着不给预览——缺 entry 的项目一律自动生成。
         if (!it.hasEntry) {
-            if (it.totalSize > PREVIEW_AUTO_MAX_BYTES) {
-                LinearLayout rowP = panelRow(card);
-                final Button bPrev = panelButton("生成 60 秒预览", R.drawable.bg_btn_muted, R.attr.cBtnMutedText);
-                bPrev.setOnClickListener(new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        bPrev.setVisibility(View.GONE);
-                        buildBiliPreviewPlayer(card, coverBox, iv, it);
-                    }
-                });
-                rowP.addView(bPrev);
-                card.addView(panelMessage("这条缓存较大（" + human(it.totalSize)
-                        + "），预览要读几十秒才能出第一帧，所以先不自动生成。"));
-            } else {
-                buildBiliPreviewPlayer(card, coverBox, iv, it);
-            }
+            buildBiliPreviewPlayer(card, coverBox, iv, it);
         }
 
         // 两个合并方式：-c 流合并（快）用高对比度，转 H.264（稳）用低对比度
@@ -5972,8 +6162,10 @@ public class MainActivity extends Activity {
             curProcess = p;
             BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream(), "UTF-8"));
             String line;
+            // v3.7：ffmpeg 的进度行（size=... time=... bitrate=...）后面追加剩余时长预估
+            final ProgressEta eta = new ProgressEta(probeDurationSec(cmd));
             while ((line = r.readLine()) != null) {
-                appendLog(line);
+                appendLog(eta.decorate(line));
             }
             int code = p.waitFor();
             if (code == 0) {
@@ -5991,6 +6183,151 @@ public class MainActivity extends Activity {
     }
 
     /* ---------- 日志与工具 ---------- */
+
+    /** 从命令里的 -i 参数取第一个输入文件，读出总时长（秒）；拿不到返回 -1 */
+    private double probeDurationSec(java.util.List<String> cmd) {
+        if (cmd == null) {
+            return -1;
+        }
+        try {
+            String in = null;
+            for (int i = 0; i < cmd.size() - 1; i++) {
+                if ("-i".equals(cmd.get(i))) {
+                    in = cmd.get(i + 1);
+                    break;
+                }
+            }
+            if (in == null || !new File(in).isFile()) {
+                return -1;
+            }
+            String out = runCapture(Arrays.asList(ffmpegBin.getAbsolutePath(), "-hide_banner", "-i", in));
+            java.util.regex.Matcher md = java.util.regex.Pattern
+                    .compile("Duration:\\s*(\\d+):(\\d{2}):(\\d{2})(?:\\.(\\d+))?").matcher(out);
+            if (!md.find()) {
+                return -1;
+            }
+            double sec = Integer.parseInt(md.group(1)) * 3600.0
+                    + Integer.parseInt(md.group(2)) * 60.0
+                    + Integer.parseInt(md.group(3));
+            if (md.group(4) != null) {
+                sec += Double.parseDouble("0." + md.group(4));
+            }
+            return sec > 0 ? sec : -1;
+        } catch (Throwable t) {
+            return -1;
+        }
+    }
+
+    /**
+     * 剩余时长预估（v3.7）。
+     * 思路：ffmpeg 的进度行里带 `time=HH:MM:SS.ms`（已处理时长）与 `speed=1.23x`（处理倍数）。
+     * - 能拿到总时长（探测过源文件、或输出里出现过 `Duration:`）时：
+     *   剩余 = (总时长 − 已处理) / speed，最直接；
+     * - 拿不到 speed（部分命令不打）时退化为「按已用时 / 已处理进度」的倍数关系估算；
+     * - 同一任务里对 speed 做指数平滑（新值权重 0.35），避免抖动让读数乱跳。
+     */
+    private static final class ProgressEta {
+        private static final java.util.regex.Pattern RE_TIME =
+                java.util.regex.Pattern.compile("time=(\\d+):(\\d{2}):(\\d{2})(?:\\.(\\d+))?");
+        private static final java.util.regex.Pattern RE_SPEED =
+                java.util.regex.Pattern.compile("speed=\\s*(\\d+(?:\\.\\d+)?)x");
+        private static final java.util.regex.Pattern RE_DURATION =
+                java.util.regex.Pattern.compile("Duration:\\s*(\\d+):(\\d{2}):(\\d{2})");
+
+        ProgressEta() {
+        }
+
+        /** 已知总时长时直接给，免得等 Duration: 出现（部分命令不打印它） */
+        ProgressEta(double totalSec) {
+            this.totalSec = totalSec;
+        }
+
+        private double totalSec = -1;      // 源文件总时长（秒），未知为 -1
+        private double smoothSpeed = -1;   // 平滑后的处理倍数
+        private long startWall = -1;       // 第一次拿到进度行的时间
+        private double lastDoneSec = -1;
+        private long lastEmitAt = 0;
+
+        String decorate(String line) {
+            if (line == null) {
+                return "";
+            }
+            if (totalSec < 0) {
+                java.util.regex.Matcher md = RE_DURATION.matcher(line);
+                if (md.find()) {
+                    totalSec = toSec(md.group(1), md.group(2), md.group(3));
+                }
+            }
+            java.util.regex.Matcher mt = RE_TIME.matcher(line);
+            if (!mt.find()) {
+                return line;
+            }
+            double done = toSec(mt.group(1), mt.group(2), mt.group(3))
+                    + (mt.group(4) == null ? 0 : Double.parseDouble("0." + mt.group(4)));
+            long now = System.currentTimeMillis();
+            if (startWall < 0) {
+                startWall = now;
+            }
+            lastDoneSec = done;
+
+            // 优先用 ffmpeg 自报的 speed
+            double inst = -1;
+            java.util.regex.Matcher ms = RE_SPEED.matcher(line);
+            if (ms.find()) {
+                inst = Double.parseDouble(ms.group(1));
+            }
+            if (inst > 0) {
+                smoothSpeed = smoothSpeed <= 0 ? inst : smoothSpeed * 0.65 + inst * 0.35;
+            } else if (smoothSpeed <= 0 && done > 0) {
+                // 没有 speed：用「墙钟已用时 / 已处理时长」反推倍数（只在前几秒才准，做兜底）
+                double wall = (now - startWall) / 1000.0;
+                if (wall > 0.5) {
+                    smoothSpeed = done / wall;
+                }
+            }
+            if (totalSec <= 0 || smoothSpeed <= 0 || done <= 0) {
+                return line;
+            }
+            double remain = Math.max(0, (totalSec - done) / smoothSpeed);
+            // 进度行本身刷新很快，控制台限流到每 2 秒追加一次，避免刷屏
+            if (now - lastEmitAt < 2000 && remain > 0) {
+                return line;
+            }
+            lastEmitAt = now;
+            int pct = (int) Math.min(100, Math.round(done / totalSec * 100));
+            return line + "  → " + pct + "% · 已用 " + clock(done) + " / 总 "
+                    + clock(totalSec) + " · 剩余约 " + humanRemain(remain)
+                    + "（" + String.format(java.util.Locale.US, "%.2fx", smoothSpeed) + "）";
+        }
+
+        private static double toSec(String h, String m, String sec) {
+            try {
+                return Integer.parseInt(h) * 3600 + Integer.parseInt(m) * 60 + Double.parseDouble(sec);
+            } catch (Exception e) {
+                return 0;
+            }
+        }
+
+        private static String clock(double sec) {
+            int s = (int) Math.round(sec);
+            int h = s / 3600;
+            int m = (s % 3600) / 60;
+            int ss = s % 60;
+            return h > 0 ? String.format(java.util.Locale.US, "%d:%02d:%02d", h, m, ss)
+                    : String.format(java.util.Locale.US, "%d:%02d", m, ss);
+        }
+
+        private static String humanRemain(double sec) {
+            if (sec < 60) {
+                return Math.max(1, (int) Math.round(sec)) + " 秒";
+            }
+            int m = (int) Math.round(sec / 60);
+            if (m < 60) {
+                return m + " 分钟";
+            }
+            return (m / 60) + " 小时 " + (m % 60) + " 分";
+        }
+    }
 
     /* ---------- 日志文件 / 输出提示 / 打开文件夹 ---------- */
 
@@ -8381,29 +8718,12 @@ public class MainActivity extends Activity {
                     ui.post(new Runnable() {
                         @Override
                         public void run() {
-                            setStatus("调试信息已打包");
-                            showResultPanelStyled("打包完成", "调试包已生成",
-                                    "已保存至：\n" + zip.getAbsolutePath()
-                                            + "\n\n「直接反馈」会自动填好主题、正文模板与设备信息，"
-                                            + "把这个 zip 作为附件，并把收件人 "
-                                            + FEEDBACK_EMAIL + " 复制到剪切板；粘贴后发送即可。",
-                                    new String[]{"分享调试包", "直接反馈"},
-                                    new int[]{R.drawable.bg_btn_muted, R.drawable.bg_btn_primary},
-                                    toLog(), new PanelAction() {
-                                        @Override
-                                        public void run(int which) {
-                                            panelDismiss(new Runnable() {
-                                                @Override
-                                                public void run() {
-                                                    if (which == 0) {
-                                                        shareFile(zip);
-                                                    } else {
-                                                        sendFeedbackEmail(zip, issue);
-                                                    }
-                                                }
-                                            });
-                                        }
-                                    });
+                            // v3.7：不再弹「打包完成」面板——包已经生成好了，
+                            // 弹窗只是把用户挡在中间又让他多点一次；日志里记一行足够。
+                            setStatus("调试信息已打包，正在分享…");
+                            appendLog("[信息] 调试包已生成：" + zip.getAbsolutePath());
+                            // 直接进入分享面板，用户选「邮件」就会带上 zip 作为附件
+                            shareFile(zip);
                         }
                     });
                 } catch (final Exception e) {
@@ -8787,6 +9107,29 @@ public class MainActivity extends Activity {
         }
     }
 
+    /**
+     * 只写日志文件、不刷控制台（v3.7）。
+     * 用于「明细太长、但又需要留证」的输出（如逐条残损项），控制台保持清爽。
+     * 仍进入采集缓冲，反馈包里能看到。
+     */
+    private void appendLogDetail(String text) {
+        if (text == null || text.length() == 0) {
+            return;
+        }
+        for (String line : text.split("\n")) {
+            if (line.length() == 0) {
+                continue;
+            }
+            captureLine(line);
+            if (logWriter != null) {
+                try {
+                    logWriter.write(line + "\n");
+                } catch (Exception ignored) {
+                }
+            }
+        }
+    }
+
     private void appendLog(String line) {
         captureLine(line);
         if (logLevel <= LOG_OFF || lineLevel(line) > logLevel) {
@@ -8837,13 +9180,9 @@ public class MainActivity extends Activity {
                 if (tvLog == null || svLog == null) {
                     return;
                 }
-                // 只在真的还在底部时才自动跟随。
-                // 这样「处于底部 → 新一行把内容往上顶」是连续的：
-                // 用户停在底部时，每次追加都会跟随；用户往上翻了就不再打扰。
-                // 决定是否跟随：用户主动翻看历史时（logPinned=false）不打扰；
-                // 停在底部时，追加的新行把内容往上顶（logWasAtBottom 为上帧结果）
-                boolean follow = logPinned || logWasAtBottom;
-                logPinned = follow;
+                // v3.7：是否跟随只由「自动跟随模式」决定，不再用「上一次是否在底部」去猜。
+                // 用户一旦用手指碰过控制台，logFollow 就已经是 false，这里绝不会把视图顶走。
+                final boolean follow = logFollow && !logTouching;
                 // v3.6：控制台是整段重绘的（每次都要重新测量排版 30KB 文本）。
                 // 用「上次已渲染的内容」做前缀判断：只有内容是纯追加时才走增量，
                 // 命中的情况占绝大多数（日志就是不断往下追加），低端机滑动明显更顺。
@@ -8900,7 +9239,10 @@ public class MainActivity extends Activity {
         sv.post(new Runnable() {
             @Override
             public void run() {
-                sv.fullScroll(View.FOCUS_DOWN);
+                // 若这一帧之间用户已经按下控制台，就别再抢滚动：只由用户决定
+                if (!logTouching) {
+                    sv.fullScroll(View.FOCUS_DOWN);
+                }
                 // 滚完再放开：这一帧里由 fullScroll 引起的 onScrollChange 不算用户操作
                 sv.postDelayed(new Runnable() {
                     @Override
@@ -8910,6 +9252,26 @@ public class MainActivity extends Activity {
                 }, 32);
             }
         });
+    }
+
+    /** 进入自动跟随（「过度滚底」或点「看最新」） */
+    private void enterLogFollow() {
+        logFollow = true;
+        if (btnNewLog != null && btnNewLog.getVisibility() == View.VISIBLE) {
+            btnNewLog.setVisibility(View.GONE);
+        }
+        scrollLogToBottom();
+    }
+
+    /**
+     * 退出自动跟随。fromTouch=true 表示用户手势打断：
+     * 此时要保证控制台停在用户看到的位置，不再被程序顶走。
+     */
+    private void exitLogFollow(boolean fromTouch) {
+        logFollow = false;
+        if (btnNewLog != null) {
+            btnNewLog.setVisibility(View.VISIBLE);
+        }
     }
 
     private void setStatus(String s) {
