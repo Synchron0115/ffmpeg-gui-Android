@@ -2583,19 +2583,48 @@ public class MainActivity extends Activity {
         return true;
     }
 
-    /** 用 su 执行一条命令并返回输出 */
+    /**
+     * 用 su 执行一条命令并返回输出。
+     *
+     * v3.9 修复：以前先 `while (readLine != null)` 再 `waitProcess(60s)`，
+     * 那个 60 秒超时要等读完流才生效——su 一直不输出也不退出时会永远卡在 readLine 上，
+     * 超时形同虚设（root 授权框没弹/被拒时就会这样）。
+     * 现在读流放到后台线程，主流程只看总超时。
+     */
     private String execSu(String script) {
         Process p = null;
         try {
             p = Runtime.getRuntime().exec(new String[]{"su", "-c", script});
-            StringBuilder sb = new StringBuilder();
-            BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream(), "UTF-8"));
-            String line;
-            while ((line = r.readLine()) != null) {
-                sb.append(line).append('\n');
-            }
+            final Process proc = p;
+            final StringBuilder sb = new StringBuilder();
+            Thread reader = new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        BufferedReader r = new BufferedReader(
+                                new InputStreamReader(proc.getInputStream(), "UTF-8"));
+                        String line;
+                        while ((line = r.readLine()) != null) {
+                            synchronized (sb) {
+                                sb.append(line).append('\n');
+                            }
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+            });
+            reader.setDaemon(true);
+            reader.start();
             int code = waitProcess(p, 60000);
-            return code == 0 ? sb.toString() : sb.toString() + " EXIT=" + code;
+            if (code == -1) {
+                proc.destroy();
+                return null;   // 超时：让调用方按「通道不可用」处理
+            }
+            String out;
+            synchronized (sb) {
+                out = sb.toString();
+            }
+            return code == 0 ? out : out + " EXIT=" + code;
         } catch (Exception e) {
             return null;
         } finally {
@@ -2614,11 +2643,24 @@ public class MainActivity extends Activity {
         try {
             String cmd = biliCopyCommand(false);
             p = Runtime.getRuntime().exec(new String[]{"su", "-c", cmd});
-            BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream(), "UTF-8"));
-            String line;
-            while ((line = r.readLine()) != null) {
-                appendLog("[root] " + line);
-            }
+            // v3.9：读流放后台线程，超时才真正生效（同 execSu 的问题）
+            final Process proc = p;
+            Thread reader = new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        BufferedReader r = new BufferedReader(
+                                new InputStreamReader(proc.getInputStream(), "UTF-8"));
+                        String line;
+                        while ((line = r.readLine()) != null) {
+                            appendLog("[root] " + line);
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+            });
+            reader.setDaemon(true);
+            reader.start();
             int code = waitProcess(p, 10 * 60 * 1000L);
             appendLog("[信息] root 导入退出码=" + code + (code == -1 ? "（超时或未授权）" : ""));
             return code == 0;
