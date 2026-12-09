@@ -41,6 +41,20 @@ public class WebActivity extends Activity {
         s.setDomStorageEnabled(true);
         web.addJavascriptInterface(new JsBridge(), "Android");
         web.loadUrl("file:///android_asset/commands.html?theme=" + (ThemeUtil.isDark(this) ? "dark" : "light"));
+        // 首页已选好文件时，页面里的卡片也把 {输入} 换成真实路径（与首页保持一致）
+        web.setWebViewClient(new android.webkit.WebViewClient() {
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                String p = MainActivity.currentSelectedPath();
+                if (p != null && p.length() > 0) {
+                    // 用 JSONArray 转义路径里的引号/反斜杠，避免拼进 JS 时断句
+                    String js = "window.applyPickedPath && window.applyPickedPath("
+                            + org.json.JSONObject.quote(p) + ");";
+                    view.evaluateJavascript(js, null);
+                }
+            }
+        });
     }
 
     private class JsBridge {
@@ -79,6 +93,24 @@ public class WebActivity extends Activity {
                 public void run() {
                     // 安全：命令走进程内静态字段传递，不放进 Intent（防止其他应用伪造 Intent 注入命令）
                     MainActivity.queueRunCommand(cmd);
+                    Intent i = new Intent(WebActivity.this, MainActivity.class);
+                    i.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                    startActivity(i);
+                }
+            });
+        }
+
+        /**
+         * 「填入」：未选文件时点执行按钮，走这里。
+         * 不执行命令，只把命令文本送进首页「完整命令」输入框，用户回首页后可先选文件再执行。
+         * 与 exec 一样走进程内静态字段，防止外部 Intent 注入。
+         */
+        @JavascriptInterface
+        public void fillToHome(final String cmd) {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    MainActivity.queueFillCommand(cmd);
                     Intent i = new Intent(WebActivity.this, MainActivity.class);
                     i.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
                     startActivity(i);

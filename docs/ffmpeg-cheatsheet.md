@@ -47,13 +47,13 @@ ffmpeg -version
 ### 查看文件/流的详细信息（时长、码率、编码、分辨率）
 
 ```sh
-ffmpeg -hide_banner -i "输入.mp4"
+ffmpeg -hide_banner -i {输入}
 ```
 
 ### 精简版裸看（不输出文件，快速读出所有轨道信息）
 
 ```sh
-ffprobe -hide_banner "输入.mp4"      # 注：本机未装 ffprobe，用上面那条代替
+ffprobe -hide_banner {输入}      # 注：本机未装 ffprobe，用上面那条代替
 ```
 
 ### 查看支持的所有编码器
@@ -69,13 +69,13 @@ ffmpeg -hide_banner -encoders
 ### 最常用：视频 + 音频 流复制合成，秒级完成，零损失
 
 ```sh
-su -c 'ffmpeg -y -i "video.m4s" -i "audio.m4s" -c copy "output.mp4"'
+su -c 'ffmpeg -y -i {输入1} -i {输入2} -c copy "output.mp4"'
 ```
 
 ### 指定编码顺序（视频在前音频在后）
 
 ```sh
-su -c 'ffmpeg -y -i "video.m4s" -i "audio.m4s" -map 0:v -map 1:a -c copy "output.mp4"'
+su -c 'ffmpeg -y -i {输入1} -i {输入2} -map 0:v -map 1:a -c copy "output.mp4"'
 ```
 
 ### 转成兼容性最好的 H.264 版（全平台可播，需重新编码，1080p 约 5~15 分钟）
@@ -87,7 +87,7 @@ su -c 'ffmpeg -y -i "output.mp4" -c:v libx264 -crf 23 -preset medium -c:a copy "
 ### 只提音频（不合成视频，直接出 mp3）
 
 ```sh
-su -c 'ffmpeg -y -i "audio.m4s" -vn -c:a libmp3lame -b:a 128k "音频.mp3"'
+su -c 'ffmpeg -y -i {输入} -vn -c:a libmp3lame -b:a 128k "音频.mp3"'
 ```
 
 > 💡 `-c copy` 是「流复制」：不重新编码，2 小时视频也能 3 秒完成，画质音质零损失。
@@ -98,19 +98,19 @@ su -c 'ffmpeg -y -i "audio.m4s" -vn -c:a libmp3lame -b:a 128k "音频.mp3"'
 ### 视频转 MP4（H.264，兼容性最佳）
 
 ```sh
-ffmpeg -y -i "输入.mkv" -c:v libx264 -crf 23 -c:a aac -b:a 128k "输出.mp4"
+ffmpeg -y -i {输入} -c:v libx264 -crf 23 -c:a aac -b:a 128k "输出.mp4"
 ```
 
 ### 视频转 MKV（换容器，流复制）
 
 ```sh
-ffmpeg -y -i "输入.mp4" -c copy "输出.mkv"
+ffmpeg -y -i {输入} -c copy "输出.mkv"
 ```
 
 ### 视频转 WebM
 
 ```sh
-ffmpeg -y -i "输入.mp4" -c:v libvpx-vp9 -crf 32 -b:v 0 -c:a libopus "输出.webm"
+ffmpeg -y -i {输入} -c:v libvpx-vp9 -crf 32 -b:v 0 -c:a libopus "输出.webm"
 ```
 
 ## 4. 提取音频
@@ -118,25 +118,25 @@ ffmpeg -y -i "输入.mp4" -c:v libvpx-vp9 -crf 32 -b:v 0 -c:a libopus "输出.we
 ### 提 MP3
 
 ```sh
-ffmpeg -y -i "视频.mp4" -vn -c:a libmp3lame -b:a 192k "音频.mp3"
+ffmpeg -y -i {输入} -vn -c:a libmp3lame -b:a 192k "音频.mp3"
 ```
 
 ### 提 AAC（原样复制，无损无转码）
 
 ```sh
-ffmpeg -y -i "视频.mp4" -vn -c:a copy "音频.m4a"
+ffmpeg -y -i {输入} -vn -c:a copy "音频.m4a"
 ```
 
 ### 提 FLAC（无损）
 
 ```sh
-ffmpeg -y -i "视频.mp4" -vn -c:a flac "音频.flac"
+ffmpeg -y -i {输入} -vn -c:a flac "音频.flac"
 ```
 
 ### 提 OGG (Vorbis)
 
 ```sh
-ffmpeg -y -i "视频.mp4" -vn -c:a libvorbis -q:a 5 "音频.ogg"
+ffmpeg -y -i {输入} -vn -c:a libvorbis -q:a 5 "音频.ogg"
 ```
 
 > `-vn` = 去掉视频流，只留音频。
@@ -146,25 +146,25 @@ ffmpeg -y -i "视频.mp4" -vn -c:a libvorbis -q:a 5 "音频.ogg"
 ### 按质量压缩：CRF 越小画质越好体积越大（18~28 常用，23 均衡）
 
 ```sh
-ffmpeg -y -i "输入.mp4" -c:v libx264 -crf 28 -preset fast -c:a aac -b:a 96k "压缩.mp4"
+ffmpeg -y -i {输入} -c:v libx264 -crf 28 -preset fast -c:a aac -b:a 96k "压缩.mp4"
 ```
 
 ### 按分辨率压缩：缩到 720p
 
 ```sh
-ffmpeg -y -i "输入.mp4" -vf "scale=-2:720" -c:v libx264 -crf 28 -c:a aac -b:a 96k "720p.mp4"
+ffmpeg -y -i {输入} -vf "scale=-2:720" -c:v libx264 -crf 28 -c:a aac -b:a 96k "720p.mp4"
 ```
 
 ### 按分辨率压缩：缩到 480p（省流量）
 
 ```sh
-ffmpeg -y -i "输入.mp4" -vf "scale=-2:480" -c:v libx264 -crf 30 -c:a aac -b:a 64k "480p.mp4"
+ffmpeg -y -i {输入} -vf "scale=-2:480" -c:v libx264 -crf 30 -c:a aac -b:a 64k "480p.mp4"
 ```
 
 ### 按目标码率压缩（1Mbps）
 
 ```sh
-ffmpeg -y -i "输入.mp4" -b:v 1M -c:v libx264 -c:a aac -b:a 128k "小体积.mp4"
+ffmpeg -y -i {输入} -b:v 1M -c:v libx264 -c:a aac -b:a 128k "小体积.mp4"
 ```
 
 > `scale=-2:720` 里的 `-2` 表示宽度自动计算（保证是偶数，H.264 要求）。
@@ -175,19 +175,19 @@ ffmpeg -y -i "输入.mp4" -b:v 1M -c:v libx264 -c:a aac -b:a 128k "小体积.mp4
 ### 从第 10 秒开始，截取 30 秒（流复制，秒级，推荐）
 
 ```sh
-ffmpeg -y -ss 00:00:10 -i "输入.mp4" -t 30 -c copy "片段.mp4"
+ffmpeg -y -ss 00:00:10 -i {输入} -t 30 -c copy "片段.mp4"
 ```
 
 ### 截取 1:00 到 3:00 之间
 
 ```sh
-ffmpeg -y -ss 00:01:00 -to 00:03:00 -i "输入.mp4" -c copy "片段.mp4"
+ffmpeg -y -ss 00:01:00 -to 00:03:00 -i {输入} -c copy "片段.mp4"
 ```
 
 ### 精确剪辑（重新编码，画质略损失但时间点精确）
 
 ```sh
-ffmpeg -y -i "输入.mp4" -ss 00:00:10 -t 30 -c:v libx264 -crf 23 -c:a aac "精确片段.mp4"
+ffmpeg -y -i {输入} -ss 00:00:10 -t 30 -c:v libx264 -crf 23 -c:a aac "精确片段.mp4"
 ```
 
 ### 截取音频片段
@@ -203,13 +203,13 @@ ffmpeg -y -ss 00:01:30 -t 60 -i "音频.mp3" -c copy "片段.mp3"
 ### 截取第 5 秒的画面为 JPG
 
 ```sh
-ffmpeg -y -ss 5 -i "视频.mp4" -frames:v 1 "截图.jpg"
+ffmpeg -y -ss 5 -i {输入} -frames:v 1 "截图.jpg"
 ```
 
 ### 每秒截一张图（输出 图001.jpg 图002.jpg…）
 
 ```sh
-ffmpeg -y -i "视频.mp4" -vf fps=1 "图%03d.jpg"
+ffmpeg -y -i {输入} -vf fps=1 "图%03d.jpg"
 ```
 
 ### 图片转视频（每张 2 秒）
@@ -235,19 +235,19 @@ ffmpeg -y -i "照片.jpg" "照片.png"
 ### 视频转 GIF（480 宽，12fps，循环）
 
 ```sh
-ffmpeg -y -i "视频.mp4" -vf "fps=12,scale=480:-1:flags=lanczos" -loop 0 "动图.gif"
+ffmpeg -y -i {输入} -vf "fps=12,scale=480:-1:flags=lanczos" -loop 0 "动图.gif"
 ```
 
 ### 高质量 GIF ① 生成调色板
 
 ```sh
-ffmpeg -y -i "视频.mp4" -vf "fps=12,scale=480:-1:flags=lanczos,palettegen" -frames:v 1 "palette.png"
+ffmpeg -y -i {输入} -vf "fps=12,scale=480:-1:flags=lanczos,palettegen" -frames:v 1 "palette.png"
 ```
 
 ### 高质量 GIF ② 用调色板生成动图
 
 ```sh
-ffmpeg -y -i "视频.mp4" -i "palette.png" -vf "fps=12,scale=480:-1:flags=lanczos,paletteuse" "动图.gif"
+ffmpeg -y -i {输入} -i "palette.png" -vf "fps=12,scale=480:-1:flags=lanczos,paletteuse" "动图.gif"
 ```
 
 ### GIF 转 MP4
@@ -337,19 +337,19 @@ ffmpeg -y -i "v1.mkv" -vf "scale=1280:720,fps=30" -c:v libx264 -c:a aac "v1_n.mp
 ### 给视频加背景音（替换原音轨）
 
 ```sh
-ffmpeg -y -i "视频.mp4" -i "音乐.mp3" -map 0:v -map 1:a -shortest -c:v copy -c:a aac "配乐.mp4"
+ffmpeg -y -i {输入} -i "音乐.mp3" -map 0:v -map 1:a -shortest -c:v copy -c:a aac "配乐.mp4"
 ```
 
 ### 音视频混合（保留原声 + 叠加背景音乐）
 
 ```sh
-ffmpeg -y -i "视频.mp4" -i "音乐.mp3" -filter_complex "[0:a]volume=1.0[a0];[1:a]volume=0.3[a1];[a0][a1]amix=inputs=2:duration=first" -map 0:v -map "[a]" -c:v copy -c:a aac "混音.mp4"
+ffmpeg -y -i {输入} -i "音乐.mp3" -filter_complex "[0:a]volume=1.0[a0];[1:a]volume=0.3[a1];[a0][a1]amix=inputs=2:duration=first" -map 0:v -map "[a]" -c:v copy -c:a aac "混音.mp4"
 ```
 
 ### 延时/提前音频（音频延迟 2 秒）
 
 ```sh
-ffmpeg -y -i "视频.mp4" -itsoffset 2 -i "视频.mp4" -map 0:v -map 1:a -c copy "延迟.mp4"
+ffmpeg -y -i {输入} -itsoffset 2 -i {输入} -map 0:v -map 1:a -c copy "延迟.mp4"
 ```
 
 ## 11. 画面处理
@@ -357,49 +357,49 @@ ffmpeg -y -i "视频.mp4" -itsoffset 2 -i "视频.mp4" -map 0:v -map 1:a -c copy
 ### 缩放（保持比例）
 
 ```sh
-ffmpeg -y -i "输入.mp4" -vf "scale=1280:-2" "缩放.mp4"
+ffmpeg -y -i {输入} -vf "scale=1280:-2" "缩放.mp4"
 ```
 
 ### 裁剪（从 (100,50) 开始裁 640x480）
 
 ```sh
-ffmpeg -y -i "输入.mp4" -vf "crop=640:480:100:50" "裁剪.mp4"
+ffmpeg -y -i {输入} -vf "crop=640:480:100:50" "裁剪.mp4"
 ```
 
 ### 旋转 90°（顺时针）
 
 ```sh
-ffmpeg -y -i "输入.mp4" -vf "transpose=1" "旋转.mp4"
+ffmpeg -y -i {输入} -vf "transpose=1" "旋转.mp4"
 ```
 
 ### 旋转 90°（逆时针）
 
 ```sh
-ffmpeg -y -i "输入.mp4" -vf "transpose=2" "旋转.mp4"
+ffmpeg -y -i {输入} -vf "transpose=2" "旋转.mp4"
 ```
 
 ### 镜像（左右翻）
 
 ```sh
-ffmpeg -y -i "输入.mp4" -vf "hflip" "左右翻.mp4"
+ffmpeg -y -i {输入} -vf "hflip" "左右翻.mp4"
 ```
 
 ### 镜像（上下翻）
 
 ```sh
-ffmpeg -y -i "输入.mp4" -vf "vflip" "上下翻.mp4"
+ffmpeg -y -i {输入} -vf "vflip" "上下翻.mp4"
 ```
 
 ### 改变帧率
 
 ```sh
-ffmpeg -y -i "输入.mp4" -r 30 "30帧.mp4"
+ffmpeg -y -i {输入} -r 30 "30帧.mp4"
 ```
 
 ### 添加黑边（输出 1080x1920 竖屏）
 
 ```sh
-ffmpeg -y -i "输入.mp4" -vf "pad=1080:1920:(ow-iw)/2:(oh-ih)/2:black" "竖屏.mp4"
+ffmpeg -y -i {输入} -vf "pad=1080:1920:(ow-iw)/2:(oh-ih)/2:black" "竖屏.mp4"
 ```
 
 ## 12. 实用技巧
@@ -407,19 +407,19 @@ ffmpeg -y -i "输入.mp4" -vf "pad=1080:1920:(ow-iw)/2:(oh-ih)/2:black" "竖屏.
 ### 只输出视频不要音频
 
 ```sh
-ffmpeg -y -i "输入.mp4" -an -c:v copy "纯视频.mp4"
+ffmpeg -y -i {输入} -an -c:v copy "纯{输入}"
 ```
 
 ### 只输出音频不要视频
 
 ```sh
-ffmpeg -y -i "输入.mp4" -vn -c:a copy "纯音频.m4a"
+ffmpeg -y -i {输入} -vn -c:a copy "纯音频.m4a"
 ```
 
 ### 保持文件大小可播放（faststart，网页加载更快）
 
 ```sh
-ffmpeg -y -i "输入.mp4" -c copy -movflags +faststart "网络优化.mp4"
+ffmpeg -y -i {输入} -c copy -movflags +faststart "网络优化.mp4"
 ```
 
 ### 批量把当前目录所有 mp4 转成 mp3

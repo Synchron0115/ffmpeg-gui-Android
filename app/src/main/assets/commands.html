@@ -49,6 +49,8 @@
   .pick { background: var(--pick); }
   .copy { background: var(--copy); }
   .exec { background: var(--exec); }
+  /* 未选文件时按钮变「填入」：用中性色，和真正的「执行」区分开 */
+  .exec.fill-mode { background: var(--pick); }
   /* 按压闪变：非主题色的 HTML 按钮沿用 App 里「取消」键的方案——
      文字与底色对换再换回，0.2s（前 0.1s 换过去、后 0.1s 换回来）。
      优先级最低：点击动作照常执行，不等待动画；被切走也不留错位样式。 */
@@ -70,7 +72,7 @@
 </head>
 <body>
 <h1>FFmpeg 指令集大全</h1>
-<p class="desc">点「选文件」自动填入路径 · 点「执行」在 App 内运行 · 点「复制」复制命令 · 输出目录 /sdcard/Download/ffmpeg-gui/<br>命令里的 <b>video.m4s</b> / <b>audio.m4s</b> 等文件名是 B 站缓存目录下的原始文件名；不在这两个名字下时，先点「选文件」换成实际路径。</p>
+<p class="desc">点「选文件」自动填入路径 · 点「执行」在 App 内运行 · 未选文件时按钮变为「填入」，点它回到主界面并把命令放进「完整命令」框 · 点「复制」复制命令 · 输出目录 /sdcard/Download/ffmpeg-gui/<br>占位符统一为 <b>{输入}</b> / <b>{输入1}</b> / <b>{输入2}</b> / <b>{输出}</b>：选文件后自动替换为绝对路径，没选则保持占位符，等你选好文件后再替换。</p>
 <div id="app"></div>
 
 <script>
@@ -266,11 +268,14 @@ function build() {
       if (!it.two) {
         btns.appendChild(makeBtn("选文件", "pick", id, pick));
       }
-      btns.appendChild(makeBtn("执行", "exec", id, execCmd));
+      var bExec = makeBtn("执行", "exec", id, execCmd);
+      bExec.dataset.role = "exec";
+      btns.appendChild(bExec);
       btns.appendChild(bCopy);
       card.appendChild(btns);
       app.appendChild(card);
-      cards[id] = { ta: ta, item: it };
+      cards[id] = { ta: ta, item: it, bExec: bExec };
+      refreshExecLabel(id);
     }
   }
 }
@@ -318,6 +323,7 @@ window.onFilePicked = function (id, path) {
   } else {
     c.ta.value = c.ta.value.replace(/\{输入\}/g, path);
   }
+  refreshExecLabel(key);
 };
 
 function finalCmd(id) {
@@ -350,9 +356,44 @@ function missingInput(cmd) {
 function execCmd(id) {
   var cmd = finalCmd(id);
   var miss = missingInput(cmd);
-  if (miss) { toast(miss); return; }
+  if (miss) {
+    // 未（完整）选文件：不再拦着不让点，而是把命令「填入」主界面的完整命令框。
+    // 这样用户可以先在指令集里挑好一条命令，回首页再选文件、按需微调后执行。
+    fillToHome(id);
+    return;
+  }
   Android.exec(cmd);
 }
+
+/** 按钮文案：未选文件显示「填入」，已选显示「执行」 */
+function refreshExecLabel(id) {
+  var c = cards[id];
+  if (!c || !c.bExec) return;
+  var miss = missingInput(finalCmd(id));
+  c.bExec.textContent = miss ? "填入" : "执行";
+  c.bExec.classList.toggle("fill-mode", !!miss);
+}
+
+/** 把当前卡片的命令（替换掉 {输出}，保留未替换的 {输入*}）送到首页「完整命令」框 */
+function fillToHome(id) {
+  var cmd = finalCmd(id);
+  Android.fillToHome(cmd);
+}
+
+/** 首页选好文件后回填路径时调用：把占位符换成真实路径 */
+window.applyPickedPath = function (path) {
+  if (!path) return;
+  var n = 0;
+  for (var k in cards) {
+    var c = cards[k];
+    var v = c.ta.value;
+    var had = /\{输入1\}|\{输入2\}|\{输入\}/.test(v);
+    var cp = v;
+    cp = cp.replace(/\{输入1\}/g, path).replace(/\{输入\}/g, path);
+    if (cp !== v) n++;
+  }
+  return n;
+};
 
 /** 页面内轻提示，3s 后自动消失 */
 function toast(text) {
