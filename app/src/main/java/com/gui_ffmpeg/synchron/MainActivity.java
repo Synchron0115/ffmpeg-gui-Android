@@ -4543,7 +4543,12 @@ public class MainActivity extends Activity {
                 break;
             }
         }
-        return sb.length() == 0 ? "未知错误（详见日志）" : sb.toString();
+        if (sb.length() == 0) {
+            return (res != null && res.contains("PREVIEW_RC=0"))
+                    ? "未抽到关键帧（源 GOP 可能过大，可改用 -c 流合并或转 H.264）"
+                    : "未知错误（详见日志）";
+        }
+        return sb.toString();
     }
 
     /** 解码预览帧（按 cover 框宽度降采样，避免大图占内存） */
@@ -5872,10 +5877,14 @@ public class MainActivity extends Activity {
      */
     private static String biliLogTitle(BiliItem it) {
         String t = biliCardTitle(it);
-        if (t.equals(MISSING_COVER_OR_INFO)) {
-            return "（无 entry.json｜" + lastSegment(it.dirPath) + "）";
+        boolean unreadable = t.equals(MISSING_COVER_OR_INFO);
+        if (!it.hasEntry) {
+            return unreadable
+                    ? "（无 entry.json｜" + lastSegment(it.dirPath) + "）"
+                    : t + "（无 entry.json）";
         }
-        return it.hasEntry ? t : t + "（无 entry.json）";
+        // hasEntry=true 但标题是纯数字/哈希/unknown：不是缺 entry，是标题不可读
+        return unreadable ? "（标题不可读｜" + lastSegment(it.dirPath) + "）" : t;
     }
 
     private String biliItemInfoText(BiliItem it, boolean probed) {
