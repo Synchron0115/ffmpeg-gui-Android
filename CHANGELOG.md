@@ -25,6 +25,28 @@
 
 ---
 
+## [v3.9.1] - 2026-12-26
+
+> 3.x 收尾补丁：两处日志/提示文案修正，外加构建脚本编码修复。签名换新，需卸载旧版再装。
+
+### 修复
+- **`biliLogTitle` 误标「无 entry.json」**：条目有 `entry.json` 但标题是纯数字/哈希/`unknown` 时，
+  日志与损坏弹窗会写成「（无 entry.json｜目录名）」，与事实相反。现在按 `hasEntry` 区分：
+  真缺 entry 才写「无 entry.json」，有 entry 但标题不可读写「（标题不可读｜目录名）」。
+- **预览 0 帧报「未知错误」**：`previewErrorText` 在 stderr 为空且 `PREVIEW_RC=0`
+  （ffmpeg 成功但未抽到帧）时落到「未知错误（详见日志）」。现在明确提示
+  「未抽到关键帧（源 GOP 可能过大，可改用 -c 流合并或转 H.264）」。
+
+### 构建
+- `build_apk.sh` 的 `javac` 加 `-encoding UTF-8`：proot 等 C locale 环境下中文注释会报
+  `unmappable character`，导致源码构建失败。
+
+### 升级注意
+- **签名变更**：本版 APK 使用新的个人签名（`CN=Synchron, …`，SHA-256 `50354632…`），
+  与 v1.0–v3.9 的 `CN=Android Debug`（`ad2f3278…`）不一致，**覆盖升级会报签名冲突，需卸载旧版再装**。
+
+---
+
 ## [v3.9] - 2026-12-09
 
 > 本轮三个方向：修「B站缓存：正在准备 shell 端 ffmpeg…」长时间卡住（最坏 200 秒）、
