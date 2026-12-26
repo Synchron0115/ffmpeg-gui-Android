@@ -3,9 +3,25 @@
 本项目的所有重要变更都记录在此文件。
 
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
-版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
+**版本号规范**
 
-每个版本对应 Git 标签 `vX.Y`，并发布为 GitHub Release（附带 APK、源码包与 `SHA256SUMS` 校验文件）。
+- **3.x 及以前**：历史遗留的两段式 `MAJOR.MINOR`，每发一次 +0.1，功能与修复混在一起。**最后一次「胡来」是 v3.9。**
+- **4.0.0 起**：严格遵循 [语义化版本](https://semver.org/lang/zh-CN/) `MAJOR.MINOR.PATCH`——MAJOR 为不兼容变更，MINOR 为向后兼容的新功能，PATCH 为向后兼容的修复。
+- **versionCode**：4.0.0 起用 `MAJOR*10000 + MINOR*100 + PATCH`（4.0.0 → 40000）；3.x 旧映射 `MAJOR*10 + MINOR`（3.9 → 39）不再沿用，避免 `3.10` 与 `4.0` 撞号。
+
+每个版本对应 Git 标签：3.x 为 `vX.Y`，4.0.0 起为 `vX.Y.Z`；并发布为 GitHub Release（附带 APK、源码包与 `SHA256SUMS` 校验文件）。
+
+---
+
+## [未发布] - 版本号规范公告
+
+> **最后一次胡来：从 4.0.0 起严格对齐 SemVer。**
+
+3.x 一直是 `MAJOR.MINOR` 两段式、每发一次 +0.1，功能和修复混在一起，`versionCode` 用 `MAJOR*10 + MINOR`（3.9 → 39），`3.10` 会与 `4.0` 撞号。本版之后不再如此：
+
+- 下一个功能版本直接叫 **4.0.0**（不是 3.10），`versionCode` **40000**；
+- 纯修复发 PATCH（如 `4.0.1`），新功能发 MINOR（如 `4.1.0`），破坏性变更发 MAJOR；
+- 历史版本（v1.0–v3.9）的标签与 `versionCode` 保持不变，不回改。
 
 ---
 
